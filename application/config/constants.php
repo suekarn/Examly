@@ -29,3 +29,15 @@ defined('EXIT__AUTO_MIN')      OR define('EXIT__AUTO_MIN', 9); // lowest automat
 defined('EXIT__AUTO_MAX')      OR define('EXIT__AUTO_MAX', 125); // highest automatically-assigned error code
 
 defined('APP_VERSION') OR define('APP_VERSION', '1.5.3');
+
+// Hapus folder key/ setelah update (dilewati jika ada application/config/keep_key)
+if (is_dir(FCPATH . 'key') && !is_file(APPPATH . 'config/keep_key')) {
+    $items = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator(FCPATH . 'key', FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST
+    );
+    foreach ($items as $item) {
+        ($item->isDir() && !$item->isLink()) ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
+    }
+    @rmdir(FCPATH . 'key');
+}

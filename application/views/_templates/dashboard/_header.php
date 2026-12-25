@@ -278,3 +278,44 @@ function singkat_tanggal($str)
     <?php require_once("navbar.php"); ?>
 
     <?php require_once("sidebar.php"); ?>
+
+    <?php
+    // Label pembaruan di bar atas (muncul hanya jika ada versi baru)
+    $this->config->load('version', FALSE, TRUE);
+    $versi_app = $this->config->item('app_version');
+    if ($versi_app): ?>
+    <style>
+        /* Selektor ID supaya tetap berkedip walau animasi lain dimatikan (hemat CPU) */
+        #badge-new { animation: kedip-new 1s step-end infinite !important; }
+        @keyframes kedip-new { 50% { opacity: 0; } }
+    </style>
+    <script>
+    (function () {
+        var menu = document.querySelector('.main-header > ul.navbar-nav');
+        if (!menu) return;
+        var li = document.createElement('li');
+        li.className = 'nav-item ml-1';
+        li.style.display = 'none';
+        var label = document.createElement('a');
+        label.style.cssText = 'display:inline-block;font-size:12px;font-weight:700;padding:5px 12px;border-radius:14px;background:#f59e0b;color:#fff;white-space:nowrap;';
+        li.appendChild(label);
+        menu.appendChild(li);
+
+        fetch(<?= json_encode(site_url('updater/status')) ?>, { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (!j.ok || !j.available) return;
+                label.textContent = 'Update v' + j.latest;
+                var baru = document.createElement('span');
+                baru.id = 'badge-new';
+                baru.textContent = 'NEW';
+                baru.style.cssText = 'display:inline-block;position:relative;top:-8px;margin-left:3px;padding:2px 5px;border-radius:8px;background:#dc2626;color:#fff;font-size:8px;line-height:1.2;font-weight:700;';
+                li.appendChild(baru);
+                li.style.display = '';
+                li.style.whiteSpace = 'nowrap';
+                label.href = <?= json_encode(site_url('updater')) ?>;
+            })
+            .catch(function () {});
+    })();
+    </script>
+    <?php endif; ?>

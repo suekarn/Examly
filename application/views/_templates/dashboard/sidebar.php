@@ -251,7 +251,14 @@ $app_download_url = base_url('assets/app/examly.apk');
     <a href="<?= base_url(); ?>" class="brand-link bg-white">
         <?php $logo_app = base_url() . 'assets/img/examly-icon-animasi.svg'; ?>
         <img src="<?= $logo_app ?>" alt="Examly" class="brand-image" style="opacity: 1; width: 33px; height: 33px;">
-        <span class="brand-text font-weight-bold">Examly</span>
+        <span class="brand-text font-weight-bold">Examly
+            <?php
+            // Versi terpasang dari application/config/version.php
+            $this->config->load('version', FALSE, TRUE);
+            if ($this->config->item('app_version')): ?>
+                <span class="ml-1" style="display:inline-block; font-size:12px; font-weight:700; line-height:1; padding:4px 8px; border-radius:12px; background:#dcfce7; color:#166534; vertical-align:middle;">v<?= html_escape($this->config->item('app_version')) ?></span>
+            <?php endif; ?>
+        </span>
     </a>
 
     <div class="sidebar">

@@ -1,10 +1,20 @@
 <?php
 defined('BASEPATH') OR exit('No direct script access allowed');
 
-// DEKLARASI DASAR & CLEAR CACHE DATABASE
+// =====================================================================================
+// DEKLARASI DASAR
+// VERSI CEPAT: seluruh data dimuat dengan segelintir query (bukan ribuan query bersarang).
+// Hasil akhir ($data_siswa, $list_kelas_aktif, $list_mapel_aktif) SAMA dengan versi lama.
+// =====================================================================================
 $CI =& get_instance();
 if (!isset($CI->db)) { $CI->load->database(); }
 $CI->load->helper('url'); // Memastikan URL Helper aktif untuk fungsi site_url()
+
+// Permintaan polling (?tabel_saja=1) hanya MEMBACA data. Kunci sesi PHP dilepas lebih awal supaya
+// perpindahan menu / halaman lain tidak antre menunggu polling ini selesai (sesi berbasis file mengunci per permintaan).
+if ($CI->input->get('tabel_saja') && function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 
 if (!function_exists('singkat_kode_mapel')) {
     // Cadangan: bila tabel master mapel tidak punya kolom kode, buat singkatan dari huruf awal tiap kata.
@@ -26,312 +36,473 @@ if (!function_exists('singkat_kode_mapel')) {
     }
 }
 
-$data_siswa = [];
+// ------------------------------- PENGATURAN -------------------------------
 // true = hanya tampilkan data ujian yang mulai HARI INI. Set false untuk menampilkan semua riwayat.
 $hanya_hari_ini = true;
-$list_mapel_aktif = []; 
-$list_kelas_aktif = []; 
+// Hasil hitungan disimpan sekian detik agar beberapa admin / layar proyektor berbagi satu hitungan.
+// Set 0 untuk mematikan cache.
+$cache_detik = 6;
+// ---------------------------------------------------------------------------
 
+$data_siswa = [];
+$list_mapel_aktif = [];
+$list_kelas_aktif = [];
+
+$file_cache  = APPPATH . 'cache/live_tabel_data.json';
+$pakai_cache = false;
+if ($cache_detik > 0 && is_file($file_cache) && (time() - (int)@filemtime($file_cache)) < $cache_detik) {
+    $isi_cache = json_decode((string)@file_get_contents($file_cache), true);
+    if (is_array($isi_cache) && isset($isi_cache['data']) && isset($isi_cache['mapel']) && isset($isi_cache['kelas'])) {
+        $data_siswa       = $isi_cache['data'];
+        $list_mapel_aktif = $isi_cache['mapel'];
+        $list_kelas_aktif = $isi_cache['kelas'];
+        $pakai_cache      = true;
+    }
+}
+
+if (!$pakai_cache) {
 try {
-    // =================================================================
-    // DETEKSI OTOMATIS TABEL MASTER MATA PELAJARAN
-    // =================================================================
+    // ---- pembantu kecil ----
+    $ada_tabel = function ($t) use ($CI) { return $CI->db->table_exists($t); };
+    $ada_kolom = function ($k, $t) use ($CI) { return $CI->db->field_exists($k, $t); };
+    $pilih_kolom = function ($kandidat, $t) use ($CI) {
+        foreach ($kandidat as $k) {
+            if ($CI->db->field_exists($k, $t)) { return $k; }
+        }
+        return '';
+    };
+    $potong_in = function ($arr) { return array_chunk(array_values($arr), 500); };
+
+    // ---- deteksi tabel (sama seperti versi lama) ----
+    $tabel_siswa = '';
+    foreach (['master_siswa', 'm_siswa', 'siswa'] as $t) {
+        if ($ada_tabel($t)) { $tabel_siswa = $t; break; }
+    }
+    $tabel_durasi = '';
+    foreach (['cbt_durasi_siswa', 'cbt_durasi'] as $t) {
+        if ($ada_tabel($t)) { $tabel_durasi = $t; break; }
+    }
     $tabel_mapel = '';
-    $all_tables = $CI->db->list_tables();
-    foreach ($all_tables as $tb) {
+    foreach ($CI->db->list_tables() as $tb) {
         if (in_array(strtolower($tb), ['cbt_mapel', 'master_mapel', 'mapel', 'm_mapel', 'mata_pelajaran', 'tbl_mapel'])) {
             $tabel_mapel = $tb;
             break;
         }
     }
 
-    $kolom_nama_mapel = 'nama_mapel';
-    if (!empty($tabel_mapel)) {
-        if ($CI->db->field_exists('nama_mapel', $tabel_mapel)) { $kolom_nama_mapel = 'nama_mapel'; }
-        elseif ($CI->db->field_exists('nama', $tabel_mapel)) { $kolom_nama_mapel = 'nama'; }
-        elseif ($CI->db->field_exists('nama_mata_pelajaran', $tabel_mapel)) { $kolom_nama_mapel = 'nama_mata_pelajaran'; }
-    }
+    if ($tabel_siswa !== '' && $tabel_durasi !== '') {
 
-    // Kolom kode mata pelajaran di tabel master (otomatis dicari; jika tidak ada dipakai singkatan nama)
-    $kolom_kode_mapel = '';
-    if (!empty($tabel_mapel)) {
-        foreach (['kode_mapel', 'kode', 'mapel_kode', 'kode_mata_pelajaran', 'kd_mapel', 'kode_pelajaran', 'singkatan', 'alias'] as $kk) {
-            if ($CI->db->field_exists($kk, $tabel_mapel)) { $kolom_kode_mapel = $kk; break; }
+        // =============================================================
+        // QUERY 1: baris durasi (HANYA hari ini, difilter di SQL)
+        // =============================================================
+        $kol_mulai = [];
+        foreach (['waktu_mulai', 'mulai'] as $kc) {
+            if ($ada_kolom($kc, $tabel_durasi)) { $kol_mulai[] = '`' . $kc . '`'; }
         }
-    }
-    $sel_kode_mapel = ($kolom_kode_mapel !== '') ? ", $kolom_kode_mapel AS kode_mapel_x" : '';
+        $ekspr_mulai = '';
+        if (count($kol_mulai) > 1) { $ekspr_mulai = 'COALESCE(' . implode(',', $kol_mulai) . ')'; }
+        elseif (count($kol_mulai) == 1) { $ekspr_mulai = $kol_mulai[0]; }
 
-    $kolom_id_master_mapel = 'id_mapel';
-    if (!empty($tabel_mapel)) {
-        if ($CI->db->field_exists('id_mapel', $tabel_mapel)) { $kolom_id_master_mapel = 'id_mapel'; }
-        elseif ($CI->db->field_exists('id', $tabel_mapel)) { $kolom_id_master_mapel = 'id'; }
-        elseif ($CI->db->field_exists('mapel_id', $tabel_mapel)) { $kolom_id_master_mapel = 'mapel_id'; }
-    }
-
-    // =================================================================
-    // PROSES PENGAMBILAN DATA UTAMA MONITORING SISWA
-    // =================================================================
-    $tabel_siswa = '';
-    if ($CI->db->table_exists('master_siswa')) { $tabel_siswa = 'master_siswa'; }
-    elseif ($CI->db->table_exists('m_siswa')) { $tabel_siswa = 'm_siswa'; }
-    elseif ($CI->db->table_exists('siswa')) { $tabel_siswa = 'siswa'; }
-
-    $tabel_durasi = '';
-    if ($CI->db->table_exists('cbt_durasi_siswa')) { $tabel_durasi = 'cbt_durasi_siswa'; }
-    elseif ($CI->db->table_exists('cbt_durasi')) { $tabel_durasi = 'cbt_durasi'; }
-
-    // Bila siswa punya >1 baris durasi (beberapa mapel dalam sehari), pakai yang waktu mulainya paling baru.
-    // Urut berdasarkan WAKTU MULAI (bukan id), karena id_durasi mengikuti nomor jadwal, bukan urutan waktu.
-    $order_durasi = '';
-    if (!empty($tabel_durasi)) {
+        // Bila siswa punya >1 baris durasi (beberapa mapel dalam sehari), yang waktu mulainya paling baru didahulukan.
         $kolom_urut = [];
         foreach (['mulai', 'waktu_mulai'] as $kc) {
-            if ($CI->db->field_exists($kc, $tabel_durasi)) { $kolom_urut[] = "$kc DESC"; break; }
+            if ($ada_kolom($kc, $tabel_durasi)) { $kolom_urut[] = '`' . $kc . '` DESC'; break; }
         }
         foreach (['id_durasi', 'id'] as $kc) {
-            if ($CI->db->field_exists($kc, $tabel_durasi)) { $kolom_urut[] = "$kc DESC"; break; }
+            if ($ada_kolom($kc, $tabel_durasi)) { $kolom_urut[] = '`' . $kc . '` DESC'; break; }
         }
-        if (!empty($kolom_urut)) { $order_durasi = ' ORDER BY ' . implode(', ', $kolom_urut); }
-    }
+        $order_durasi = empty($kolom_urut) ? '' : ' ORDER BY ' . implode(', ', $kolom_urut);
 
-    $kolom_kunci = '';
-    if ($CI->db->table_exists('cbt_soal')) {
-        if ($CI->db->field_exists('kunci', 'cbt_soal')) { $kolom_kunci = 'kunci'; } 
-        elseif ($CI->db->field_exists('kunci_jawaban', 'cbt_soal')) { $kolom_kunci = 'kunci_jawaban'; } 
-        elseif ($CI->db->field_exists('jawaban', 'cbt_soal')) { $kolom_kunci = 'jawaban'; }
-    }
+        $sql_durasi  = 'SELECT * FROM `' . $tabel_durasi . '`';
+        $bind_durasi = [];
+        if ($hanya_hari_ini && $ekspr_mulai !== '') {
+            $sql_durasi .= ' WHERE (' . $ekspr_mulai . ' IS NULL OR ' . $ekspr_mulai . ' >= ?)';
+            $bind_durasi[] = date('Y-m-d') . ' 00:00:00';
+        }
+        $semua_durasi = $CI->db->query($sql_durasi . $order_durasi, $bind_durasi)->result_array();
 
-    $kolom_id_bank_soal = '';
-    if ($CI->db->table_exists('cbt_soal')) {
-        if ($CI->db->field_exists('id_bank', 'cbt_soal')) { $kolom_id_bank_soal = 'id_bank'; } 
-        elseif ($CI->db->field_exists('id_bk', 'cbt_soal')) { $kolom_id_bank_soal = 'id_bk'; }
-    }
+        $durasi_per_siswa = [];
+        $ids_jadwal = [];
+        foreach ($semua_durasi as $d) {
+            $sid = (string)(isset($d['id_siswa']) ? $d['id_siswa'] : '0');
+            if ($sid === '0' || $sid === '') { continue; }
+            $durasi_per_siswa[$sid][] = $d;
+            $jid = (string)(isset($d['id_jadwal']) ? $d['id_jadwal'] : '0');
+            if ($jid !== '0' && $jid !== '') { $ids_jadwal[$jid] = $jid; }
+        }
+        unset($semua_durasi);
 
-    if (!empty($tabel_siswa)) {
-        $query_siswa = $CI->db->query("SELECT * FROM $tabel_siswa")->result_array();
+        // =============================================================
+        // QUERY 2: data siswa (hanya yang punya durasi hari ini)
+        // =============================================================
+        $kol_id_siswa = $ada_kolom('id_siswa', $tabel_siswa) ? 'id_siswa' : 'id';
+        $siswa_map = [];
+        foreach ($potong_in(array_keys($durasi_per_siswa)) as $potong) {
+            $q = $CI->db->where_in($kol_id_siswa, $potong)->get($tabel_siswa)->result_array();
+            foreach ($q as $r) {
+                $kunci_s = isset($r['id_siswa']) ? $r['id_siswa'] : (isset($r['id']) ? $r['id'] : '0');
+                $siswa_map[(string)$kunci_s] = $r;
+            }
+        }
 
-        if (!empty($query_siswa)) {
-            foreach ($query_siswa as $row) {
-                $id_s = $row['id_siswa'] ?? $row['id'] ?? '0';
-                $nama_peserta = $row['nama'] ?? $row['nama_siswa'] ?? 'Tanpa Nama';
-                
-                $jk = isset($row['jenis_kelamin']) ? strtoupper(trim($row['jenis_kelamin'])) : 'L';
+        // =============================================================
+        // QUERY 3-4: kelas (peta id_kelas => nama, dan tabel jembatan siswa => kelas)
+        // =============================================================
+        $kelas_nama = [];
+        if (!empty($siswa_map) && $ada_tabel('master_kelas')) {
+            $q = $CI->db->query('SELECT id_kelas, nama_kelas FROM master_kelas')->result_array();
+            foreach ($q as $r) {
+                if (isset($r['nama_kelas'])) { $kelas_nama[(string)$r['id_kelas']] = $r['nama_kelas']; }
+            }
+        }
+        $kelas_jembatan = [];
+        if (!empty($siswa_map) && $ada_tabel('kelas_siswa')) {
+            $kol_id_S = $ada_kolom('id_siswa', 'kelas_siswa') ? 'id_siswa' : 'siswa_id';
+            foreach ($potong_in(array_keys($siswa_map)) as $potong) {
+                $q = $CI->db->select('`' . $kol_id_S . '` AS sid, id_kelas', false)->where_in($kol_id_S, $potong)->get('kelas_siswa')->result_array();
+                foreach ($q as $r) {
+                    if (!isset($kelas_jembatan[(string)$r['sid']])) { $kelas_jembatan[(string)$r['sid']] = $r['id_kelas']; }
+                }
+            }
+        }
 
-                $kelas_siswa = 'Tanpa Kelas';
-                if ($id_s !== '0') {
-                    $cek_kolom_langsung = $row['kelas'] ?? $row['id_kelas'] ?? $row['nama_kelas'] ?? '';
-                    if (!empty($cek_kolom_langsung) && !is_numeric($cek_kolom_langsung)) {
-                        $kelas_siswa = $cek_kolom_langsung;
-                    } else {
-                        $id_kelas_ditemukan = '';
-                        if (isset($row['id_kelas']) && !empty($row['id_kelas'])) {
-                            $id_kelas_ditemukan = $row['id_kelas'];
-                        } elseif ($CI->db->table_exists('kelas_siswa')) {
-                            $kolom_id_S = $CI->db->field_exists('id_siswa', 'kelas_siswa') ? 'id_siswa' : 'siswa_id';
-                            $res_jembatan = $CI->db->query("SELECT id_kelas FROM kelas_siswa WHERE $kolom_id_S = ?", [$id_s])->row_array();
-                            if (!empty($res_jembatan)) { $id_kelas_ditemukan = $res_jembatan['id_kelas']; }
+        // =============================================================
+        // QUERY 5: jadwal (durasi ujian + bank soal)
+        // =============================================================
+        $ada_jadwal   = $ada_tabel('cbt_jadwal');
+        $kol_durasi_j = $ada_jadwal ? $pilih_kolom(['durasi_ujian', 'lama_ujian'], 'cbt_jadwal') : '';
+        $kol_bank_j   = $ada_jadwal ? $pilih_kolom(['id_bank', 'id_bk'], 'cbt_jadwal') : '';
+        $jadwal_map = [];
+        if ($ada_jadwal && !empty($ids_jadwal)) {
+            foreach ($potong_in($ids_jadwal) as $potong) {
+                $q = $CI->db->where_in('id_jadwal', $potong)->get('cbt_jadwal')->result_array();
+                foreach ($q as $r) { $jadwal_map[(string)$r['id_jadwal']] = $r; }
+            }
+        }
+
+        // Menentukan id_bank sebuah baris durasi (sama seperti logika lama)
+        $tentukan_bank = function ($cek_durasi, $id_j) use ($ada_jadwal, $kol_bank_j, &$jadwal_map) {
+            $id_b = (string)(isset($cek_durasi['id_bank']) ? $cek_durasi['id_bank'] : (isset($cek_durasi['id_bk']) ? $cek_durasi['id_bk'] : '1'));
+            if ($id_j !== '0' && ($id_b === '0' || $id_b === '1' || empty($id_b)) && $ada_jadwal) {
+                if (isset($jadwal_map[$id_j]) && $kol_bank_j !== '') {
+                    $id_b = (string)(isset($jadwal_map[$id_j][$kol_bank_j]) ? $jadwal_map[$id_j][$kol_bank_j] : '1');
+                } else {
+                    $id_b = '1';
+                }
+            }
+            return $id_b;
+        };
+
+        // =============================================================
+        // QUERY 6-7: bank soal dan master mapel
+        // =============================================================
+        $ids_bank = [];
+        foreach ($durasi_per_siswa as $rs) {
+            foreach ($rs as $d) {
+                $jid = (string)(isset($d['id_jadwal']) ? $d['id_jadwal'] : '0');
+                if ($jid !== '0' && $jid !== '') {
+                    $ib = $tentukan_bank($d, $jid);
+                    $ids_bank[$ib] = $ib;
+                }
+            }
+        }
+        $bank_map = [];
+        if (!empty($ids_bank) && $ada_tabel('cbt_bank_soal')) {
+            foreach ($potong_in($ids_bank) as $potong) {
+                $q = $CI->db->select('id_bank, bank_mapel_id, bank_kode')->where_in('id_bank', $potong)->get('cbt_bank_soal')->result_array();
+                foreach ($q as $r) { $bank_map[(string)$r['id_bank']] = $r; }
+            }
+        }
+
+        $mapel_map = [];
+        if ($tabel_mapel !== '' && !empty($bank_map)) {
+            $kol_nama_mapel = 'nama_mapel';
+            if ($ada_kolom('nama_mapel', $tabel_mapel)) { $kol_nama_mapel = 'nama_mapel'; }
+            elseif ($ada_kolom('nama', $tabel_mapel)) { $kol_nama_mapel = 'nama'; }
+            elseif ($ada_kolom('nama_mata_pelajaran', $tabel_mapel)) { $kol_nama_mapel = 'nama_mata_pelajaran'; }
+
+            $kol_kode_mapel = $pilih_kolom(['kode_mapel', 'kode', 'mapel_kode', 'kode_mata_pelajaran', 'kd_mapel', 'kode_pelajaran', 'singkatan', 'alias'], $tabel_mapel);
+
+            $kol_id_mapel = 'id_mapel';
+            if ($ada_kolom('id_mapel', $tabel_mapel)) { $kol_id_mapel = 'id_mapel'; }
+            elseif ($ada_kolom('id', $tabel_mapel)) { $kol_id_mapel = 'id'; }
+            elseif ($ada_kolom('mapel_id', $tabel_mapel)) { $kol_id_mapel = 'mapel_id'; }
+
+            $ids_mapel = [];
+            foreach ($bank_map as $b) {
+                $mid = (string)(isset($b['bank_mapel_id']) ? $b['bank_mapel_id'] : '');
+                if ($mid !== '' && $mid !== '0') { $ids_mapel[$mid] = $mid; }
+            }
+            $sel_mapel = '`' . $kol_id_mapel . '` AS mid, `' . $kol_nama_mapel . '` AS nm'
+                       . ($kol_kode_mapel !== '' ? ', `' . $kol_kode_mapel . '` AS kd' : ", '' AS kd");
+            foreach ($potong_in($ids_mapel) as $potong) {
+                $q = $CI->db->select($sel_mapel, false)->where_in($kol_id_mapel, $potong)->get($tabel_mapel)->result_array();
+                foreach ($q as $r) { $mapel_map[(string)$r['mid']] = $r; }
+            }
+        }
+
+        // =============================================================
+        // QUERY 8: jawaban siswa, dihitung di dalam database (pengganti 1 query PER SOAL di versi lama)
+        // =============================================================
+        $jawaban_map = [];
+        if (!empty($ids_jadwal) && $ada_tabel('cbt_soal_siswa') && $ada_tabel('cbt_soal')) {
+            $kol_kunci     = $pilih_kolom(['kunci', 'kunci_jawaban', 'jawaban'], 'cbt_soal');
+            $kol_bank_soal = $pilih_kolom(['id_bank', 'id_bk'], 'cbt_soal');
+
+            $e_jawab = "TRIM(COALESCE(ss.jawaban_siswa,'')) NOT IN ('','0')";
+            if ($kol_kunci !== '') {
+                // Dibandingkan sebagai BINARY (setelah UPPER/TRIM) supaya aman dari konflik collation antar-tabel.
+                $e_benar = "CASE WHEN " . $e_jawab
+                         . " AND TRIM(COALESCE(s.`" . $kol_kunci . "`,'')) <> ''"
+                         . " AND CAST(UPPER(TRIM(ss.jawaban_siswa)) AS BINARY) = CAST(UPPER(TRIM(s.`" . $kol_kunci . "`)) AS BINARY)"
+                         . " THEN 1 ELSE 0 END";
+            } else {
+                $e_benar = '0';
+            }
+            if ($kol_kunci !== '' && $kol_bank_soal !== '') {
+                $e_bank = "MIN(CASE WHEN " . $e_jawab . " THEN s.`" . $kol_bank_soal . "` END)";
+            } else {
+                $e_bank = 'NULL';
+            }
+
+            $sql_jawab = "SELECT ss.id_siswa AS sid, ss.id_jadwal AS jid, COUNT(*) AS total, "
+                       . "SUM(CASE WHEN " . $e_jawab . " THEN 1 ELSE 0 END) AS terjawab, "
+                       . "SUM(" . $e_benar . ") AS benar, "
+                       . $e_bank . " AS bank_soal "
+                       . "FROM cbt_soal_siswa ss "
+                       . "LEFT JOIN cbt_soal s ON s.id_soal = ss.id_soal "
+                       . "WHERE ss.id_jadwal IN (%s) AND ss.id_siswa IN (%s) "
+                       . "GROUP BY ss.id_siswa, ss.id_jadwal";
+
+            // Dibatasi juga ke siswa yang punya durasi hari ini, jadi MySQL tidak menghitung
+            // jawaban seluruh siswa lain yang pernah memakai jadwal yang sama.
+            $ids_siswa_aktif = array_keys($durasi_per_siswa);
+            foreach ($potong_in($ids_jadwal) as $potong_j) {
+                $tanda_j = implode(',', array_fill(0, count($potong_j), '?'));
+                foreach ($potong_in($ids_siswa_aktif) as $potong_s) {
+                    $tanda_s = implode(',', array_fill(0, count($potong_s), '?'));
+                    $q = $CI->db->query(sprintf($sql_jawab, $tanda_j, $tanda_s), array_merge($potong_j, $potong_s))->result_array();
+                    foreach ($q as $r) { $jawaban_map[$r['sid'] . '|' . $r['jid']] = $r; }
+                }
+            }
+        }
+
+        // =============================================================
+        // RAKIT DATA (tanpa query lagi)
+        // =============================================================
+        $hari_ini = date('Y-m-d');
+
+        foreach ($durasi_per_siswa as $id_s_key => $baris_durasi) {
+            $id_s = (string)$id_s_key;
+            if (!isset($siswa_map[$id_s])) { continue; }
+            $row = $siswa_map[$id_s];
+
+            $nama_peserta = isset($row['nama']) ? $row['nama'] : (isset($row['nama_siswa']) ? $row['nama_siswa'] : 'Tanpa Nama');
+            $jk = isset($row['jenis_kelamin']) ? strtoupper(trim($row['jenis_kelamin'])) : 'L';
+
+            // kelas siswa
+            $kelas_siswa = 'Tanpa Kelas';
+            $cek_kolom_langsung = '';
+            if (isset($row['kelas'])) { $cek_kolom_langsung = $row['kelas']; }
+            elseif (isset($row['id_kelas'])) { $cek_kolom_langsung = $row['id_kelas']; }
+            elseif (isset($row['nama_kelas'])) { $cek_kolom_langsung = $row['nama_kelas']; }
+            if (!empty($cek_kolom_langsung) && !is_numeric($cek_kolom_langsung)) {
+                $kelas_siswa = $cek_kolom_langsung;
+            } else {
+                $id_kelas_ditemukan = '';
+                if (isset($row['id_kelas']) && !empty($row['id_kelas'])) {
+                    $id_kelas_ditemukan = $row['id_kelas'];
+                } elseif (isset($kelas_jembatan[$id_s])) {
+                    $id_kelas_ditemukan = $kelas_jembatan[$id_s];
+                }
+                if (!empty($id_kelas_ditemukan) && isset($kelas_nama[(string)$id_kelas_ditemukan])) {
+                    $kelas_siswa = $kelas_nama[(string)$id_kelas_ditemukan];
+                }
+            }
+
+            foreach ($baris_durasi as $cek_durasi) {
+                $status = '0';
+                $id_j = (string)(isset($cek_durasi['id_jadwal']) ? $cek_durasi['id_jadwal'] : '0');
+                $benar_tampil = '0';
+                $salah_tampil = '0';
+                $nilai_tampil = '0';
+                $bobot_status = 0;
+                $nilai_internal = 0.0;
+                $waktu_selesai_timestamp = 0;
+                $waktu_jeda_ts = 0;
+                $progress_persen = 0;
+                $nama_mapel_siswa = '';
+                $kode_mapel_siswa = '';
+
+                $waktu_mulai_raw = '';
+                if (isset($cek_durasi['waktu_mulai'])) { $waktu_mulai_raw = $cek_durasi['waktu_mulai']; }
+                elseif (isset($cek_durasi['mulai'])) { $waktu_mulai_raw = $cek_durasi['mulai']; }
+
+                if ($hanya_hari_ini) {
+                    if (!empty($waktu_mulai_raw) && date('Y-m-d', strtotime($waktu_mulai_raw)) !== $hari_ini) { continue; }
+                }
+
+                $status_clean = isset($cek_durasi['status']) ? trim(strtolower($cek_durasi['status'])) : '';
+                $id_b = $tentukan_bank($cek_durasi, $id_j);
+
+                // 1. Perkiraan waktu selesai
+                if ($id_j !== '0' && !empty($waktu_mulai_raw)) {
+                    $durasi_menit = 0;
+                    if ($kol_durasi_j !== '' && isset($jadwal_map[$id_j][$kol_durasi_j])) {
+                        $durasi_menit = intval($jadwal_map[$id_j][$kol_durasi_j]);
+                    }
+                    if ($durasi_menit > 0) {
+                        // sertakan tambahan waktu dari admin (kolom waktu_tambahan)
+                        $durasi_menit += intval(isset($cek_durasi['waktu_tambahan']) ? $cek_durasi['waktu_tambahan'] : 0);
+                        $waktu_selesai_timestamp = strtotime($waktu_mulai_raw) + ($durasi_menit * 60);
+                    }
+                }
+
+                // 2. Status berdasarkan database ujian ATAU batas waktu server
+                // JEDA: saat dijeda, jam siswa berhenti di waktu jeda (bukan jam server sekarang)
+                $jeda_raw = isset($cek_durasi['jeda']) ? $cek_durasi['jeda'] : null;
+                $waktu_jeda_ts = !empty($jeda_raw) ? intval(strtotime($jeda_raw)) : 0;
+                $sekarang_timestamp = $waktu_jeda_ts > 0 ? $waktu_jeda_ts : time();
+                if ($status_clean === '2' || $status_clean === 'selesai') {
+                    $status = 'selesai';
+                    $bobot_status = 1;
+                } elseif ($waktu_selesai_timestamp > 0 && $sekarang_timestamp >= $waktu_selesai_timestamp) {
+                    // WAKTU HABIS SECARA TIMESTAMP SERVER -> PAKSA STATUS SELESAI
+                    $status = 'selesai';
+                    $bobot_status = 1;
+                } else {
+                    $status = '1';
+                    $bobot_status = 2;
+                }
+                if ($status === 'selesai') { $waktu_jeda_ts = 0; }
+
+                if ($id_j !== '0') {
+                    // mapel
+                    if (isset($bank_map[$id_b])) {
+                        $bank_row = $bank_map[$id_b];
+                        $id_mapel_referensi = isset($bank_row['bank_mapel_id']) ? $bank_row['bank_mapel_id'] : '';
+                        if (!empty($id_mapel_referensi) && $tabel_mapel !== '' && isset($mapel_map[(string)$id_mapel_referensi])) {
+                            $get_m = $mapel_map[(string)$id_mapel_referensi];
+                            if (trim((string)$get_m['nm']) !== '') {
+                                $nama_mapel_siswa = trim($get_m['nm']);
+                                $kode_mapel_siswa = (trim((string)$get_m['kd']) !== '') ? trim($get_m['kd']) : singkat_kode_mapel($nama_mapel_siswa);
+                            }
                         }
-                        if (!empty($id_kelas_ditemukan) && $CI->db->table_exists('master_kelas')) {
-                            $get_nama_kelas = $CI->db->query("SELECT nama_kelas FROM master_kelas WHERE id_kelas = ?", [$id_kelas_ditemukan])->row_array();
-                            if (!empty($get_nama_kelas) && isset($get_nama_kelas['nama_kelas'])) { $kelas_siswa = $get_nama_kelas['nama_kelas']; }
+                        if ($nama_mapel_siswa === '' && isset($bank_row['bank_kode']) && trim((string)$bank_row['bank_kode']) !== '') {
+                            $nama_mapel_siswa = trim($bank_row['bank_kode']);
+                            $kode_mapel_siswa = $nama_mapel_siswa;
+                        }
+                    }
+                    if ($nama_mapel_siswa === '') {
+                        $nama_mapel_siswa = 'Mapel ID: ' . $id_b;
+                        $kode_mapel_siswa = $nama_mapel_siswa;
+                    }
+
+                    // jawaban & nilai
+                    $kunci_jawab = $id_s . '|' . $id_j;
+                    if (isset($jawaban_map[$kunci_jawab])) {
+                        $aj = $jawaban_map[$kunci_jawab];
+                        $total_soal_siswa = intval($aj['total']);
+                        $soal_terjawab    = intval($aj['terjawab']);
+                        $hitung_benar     = intval($aj['benar']);
+
+                        if ($total_soal_siswa > 0) {
+                            if (($id_b === '1' || empty($id_b)) && isset($aj['bank_soal']) && $aj['bank_soal'] !== null && $aj['bank_soal'] !== '') {
+                                $id_b = (string)$aj['bank_soal'];
+                            }
+
+                            $benar_tampil = $hitung_benar;
+                            $salah_tampil = $total_soal_siswa - $hitung_benar;
+
+                            $nilai_temp = ($hitung_benar / $total_soal_siswa) * 100;
+                            $nilai_tampil = floatval(number_format($nilai_temp, 1, '.', ''));
+                            $nilai_internal = $nilai_temp;
+
+                            if ($status === 'selesai' || $soal_terjawab >= $total_soal_siswa) {
+                                $progress_persen = 100;
+                            } else {
+                                $progress_persen = round(($soal_terjawab / $total_soal_siswa) * 100);
+                            }
                         }
                     }
                 }
 
-                // Ambil SEMUA baris durasi siswa (satu baris per jadwal/mapel), bukan hanya yang terbaru.
-                $list_durasi = [];
-                if (!empty($tabel_durasi) && $id_s !== '0') {
-                    $list_durasi = $CI->db->query("SELECT * FROM $tabel_durasi WHERE id_siswa = ?" . $order_durasi, [$id_s])->result_array();
-                }
+                if ($status !== '0') {
+                    $mapel_tampil = ($kode_mapel_siswa !== '' ? $kode_mapel_siswa : $nama_mapel_siswa);
 
-                foreach ($list_durasi as $cek_durasi) {
-                    $status = '0'; 
-                    $id_j = '0';
-                    $id_b = '1'; 
-                    $benar_tampil = '0';
-                    $salah_tampil = '0';
-                    $nilai_tampil = '0'; 
-                    $bobot_status = 0; 
-                    $nilai_internal = 0.0;
-                    $waktu_selesai_timestamp = 0; 
-                    $waktu_jeda_ts = 0; 
-                    $progress_persen = 0; 
-                    $nama_mapel_siswa = ''; $kode_mapel_siswa = ''; 
+                    $data_siswa[] = [
+                        'row_key'        => $id_s . '_' . $id_j,
+                        'id_siswa'       => $id_s,
+                        'nama'           => $nama_peserta,
+                        'kelas'          => $kelas_siswa,
+                        'jenis_kelamin'  => $jk,
+                        'nama_mapel'     => $mapel_tampil,
+                        'nama_mapel_lengkap' => $nama_mapel_siswa,
+                        'waktu_selesai'  => $waktu_selesai_timestamp,
+                        'waktu_jeda'     => $waktu_jeda_ts,
+                        'progress'       => $progress_persen,
+                        'benar'          => $benar_tampil,
+                        'salah'          => $salah_tampil,
+                        'skor'           => $nilai_tampil,
+                        'bobot_status'   => $bobot_status,
+                        'nilai_internal' => $nilai_internal,
+                        'status'         => $status,
+                        'id_jadwal'      => $id_j,
+                        'id_bank'        => $id_b
+                    ];
 
-                    if ($hanya_hari_ini) {
-                        $mulai_cek = $cek_durasi['waktu_mulai'] ?? $cek_durasi['mulai'] ?? '';
-                        if (!empty($mulai_cek) && date('Y-m-d', strtotime($mulai_cek)) !== date('Y-m-d')) { continue; }
-                    }
-
-                    if (!empty($cek_durasi)) {
-                        $status_clean = isset($cek_durasi['status']) ? trim(strtolower($cek_durasi['status'])) : '';
-                        $id_j = $cek_durasi['id_jadwal'] ?? '0';
-                        $id_b = $cek_durasi['id_bank'] ?? $cek_durasi['id_bk'] ?? '1'; 
-                        $waktu_mulai_raw = $cek_durasi['waktu_mulai'] ?? $cek_durasi['mulai'] ?? '';
-
-                        // 1. Hitung perkiraan waktu selesai terlebih dahulu
-                        if ($id_j !== '0' && !empty($waktu_mulai_raw)) {
-                            $durasi_menit = 0;
-                            if ($CI->db->table_exists('cbt_jadwal')) {
-                                if ($CI->db->field_exists('durasi_ujian', 'cbt_jadwal')) {
-                                    $cek_jdwl_durasi = $CI->db->query("SELECT durasi_ujian FROM cbt_jadwal WHERE id_jadwal = ?", [$id_j])->row_array();
-                                    $durasi_menit = intval($cek_jdwl_durasi['durasi_ujian'] ?? 0);
-                                } elseif ($CI->db->field_exists('lama_ujian', 'cbt_jadwal')) {
-                                    $cek_jdwl_durasi = $CI->db->query("SELECT lama_ujian FROM cbt_jadwal WHERE id_jadwal = ?", [$id_j])->row_array();
-                                    $durasi_menit = intval($cek_jdwl_durasi['lama_ujian'] ?? 0);
-                                }
-                            }
-                            if ($durasi_menit > 0) {
-                                // sertakan tambahan waktu dari admin (kolom waktu_tambahan)
-                                $durasi_menit += intval($cek_durasi['waktu_tambahan'] ?? 0);
-                                $waktu_selesai_timestamp = strtotime($waktu_mulai_raw) + ($durasi_menit * 60);
-                            }
-                        }
-
-                        // 2. Tentukan Status berdasarkan Database Ujian ATAU Batas Waktu Server
-                        // JEDA: saat dijeda, jam siswa berhenti di waktu jeda (bukan jam server sekarang)
-                        $jeda_raw = $cek_durasi['jeda'] ?? null;
-                        $waktu_jeda_ts = !empty($jeda_raw) ? intval(strtotime($jeda_raw)) : 0;
-                        $sekarang_timestamp = $waktu_jeda_ts > 0 ? $waktu_jeda_ts : time();
-                        if ($status_clean === '2' || $status_clean === 'selesai') {
-                            $status = 'selesai';
-                            $bobot_status = 1; 
-                        } elseif ($waktu_selesai_timestamp > 0 && $sekarang_timestamp >= $waktu_selesai_timestamp) {
-                            // JIKA WAKTU HABIS SECARA TIMESTAMP SERVER, PAKSA STATUS JADI SELESAI
-                            $status = 'selesai';
-                            $bobot_status = 1;
-                        } else {
-                            $status = '1'; 
-                            $bobot_status = 2; 
-                        }
-                        if ($status === 'selesai') { $waktu_jeda_ts = 0; }
-
-                        if ($id_j !== '0') {
-                            if ($id_b === '0' || $id_b === '1' || empty($id_b)) {
-                                if ($CI->db->table_exists('cbt_jadwal')) {
-                                    $cek_jdwl = $CI->db->query("SELECT id_bank FROM cbt_jadwal WHERE id_jadwal = ?", [$id_j])->row_array();
-                                    if(empty($cek_jdwl)){
-                                        $cek_jdwl = $CI->db->query("SELECT id_bk FROM cbt_jadwal WHERE id_jadwal = ?", [$id_j])->row_array();
-                                        $id_b = $cek_jdwl['id_bk'] ?? '1';
-                                    } else {
-                                        $id_b = $cek_jdwl['id_bank'] ?? '1';
-                                    }
-                                }
-                            }
-
-                            if ($CI->db->table_exists('cbt_bank_soal')) {
-                                $bank_row = $CI->db->query("SELECT bank_mapel_id, bank_kode FROM cbt_bank_soal WHERE id_bank = ?", [$id_b])->row_array();
-                                if (!empty($bank_row)) {
-                                    $id_mapel_referensi = $bank_row['bank_mapel_id'] ?? '';
-                                    if (!empty($id_mapel_referensi) && !empty($tabel_mapel) && !empty($kolom_id_master_mapel)) {
-                                        $get_m = $CI->db->query("SELECT $kolom_nama_mapel" . $sel_kode_mapel . " FROM $tabel_mapel WHERE $kolom_id_master_mapel = ?", [$id_mapel_referensi])->row_array();
-                                        if (!empty($get_m) && !empty(trim($get_m[$kolom_nama_mapel]))) {
-                                            $nama_mapel_siswa = trim($get_m[$kolom_nama_mapel]);
-                                            $kode_mapel_siswa = (!empty(trim($get_m['kode_mapel_x'] ?? ''))) ? trim($get_m['kode_mapel_x']) : singkat_kode_mapel($nama_mapel_siswa);
-                                        }
-                                    }
-                                    if (empty($nama_mapel_siswa) && isset($bank_row['bank_kode']) && !empty(trim($bank_row['bank_kode']))) {
-                                        $nama_mapel_siswa = trim($bank_row['bank_kode']);
-                                        $kode_mapel_siswa = $nama_mapel_siswa;
-                                    }
-                                }
-                            }
-
-                            if (empty($nama_mapel_siswa)) {
-                                $nama_mapel_siswa = "Mapel ID: " . $id_b;
-                                $kode_mapel_siswa = $nama_mapel_siswa;
-                            }
-
-                            if ($CI->db->table_exists('cbt_soal_siswa') && $CI->db->table_exists('cbt_soal')) {
-                                $log_soal = $CI->db->query("SELECT id_soal, jawaban_siswa FROM cbt_soal_siswa WHERE id_siswa = ? AND id_jadwal = ?", [$id_s, $id_j])->result_array();
-                                $total_soal_siswa = count($log_soal);
-                                $hitung_benar = 0;
-                                $soal_terjawab = 0;
-
-                                if ($total_soal_siswa > 0) {
-                                    foreach ($log_soal as $ls) {
-                                        $jwb_siswa = isset($ls['jawaban_siswa']) ? trim(strtoupper($ls['jawaban_siswa'])) : '';
-                                        $id_soal_asli = $ls['id_soal'] ?? '0';
-
-                                        if ($jwb_siswa !== '' && $jwb_siswa !== '0' && $jwb_siswa !== null) {
-                                            $soal_terjawab++; 
-                                            if (!empty($kolom_kunci)) {
-                                                if (!empty($kolom_id_bank_soal)) {
-                                                    $soal_induk = $CI->db->query("SELECT $kolom_kunci, $kolom_id_bank_soal FROM cbt_soal WHERE id_soal = ?", [$id_soal_asli])->row_array();
-                                                    if (($id_b === '1' || empty($id_b)) && isset($soal_induk[$kolom_id_bank_soal])) {
-                                                        $id_b = $soal_induk[$kolom_id_bank_soal];
-                                                    }
-                                                } else {
-                                                    $soal_induk = $CI->db->query("SELECT $kolom_kunci FROM cbt_soal WHERE id_soal = ?", [$id_soal_asli])->row_array();
-                                                }
-
-                                                $kunci_asli = isset($soal_induk[$kolom_kunci]) ? trim(strtoupper($soal_induk[$kolom_kunci])) : '';
-                                                if ($kunci_asli !== '' && $jwb_siswa === $kunci_asli) { $hitung_benar++; }
-                                            }
-                                        }
-                                    }
-                                    
-                                    $benar_tampil = $hitung_benar;
-                                    $salah_tampil = $total_soal_siswa - $hitung_benar;
-                                    
-                                    $nilai_temp = ($hitung_benar / $total_soal_siswa) * 100;
-                                    $nilai_tampil = floatval(number_format($nilai_temp, 1, '.', '')); 
-                                    $nilai_internal = $nilai_temp;
-
-                                    if ($status === 'selesai' || $soal_terjawab >= $total_soal_siswa) {
-                                        $progress_persen = 100;
-                                    } else {
-                                        $progress_persen = ($total_soal_siswa > 0) ? round(($soal_terjawab / $total_soal_siswa) * 100) : 0;
-                                    }
-                                } else {
-                                    $progress_persen = 0;
-                                }
-                            }
-                        }
-                    }
-
-                    if ($status !== '0') {
-                        $data_siswa[] = [
-                            'row_key'        => $id_s . '_' . $id_j,
-                            'id_siswa'       => $id_s,
-                            'nama'           => $nama_peserta,
-                            'kelas'          => $kelas_siswa,
-                            'jenis_kelamin'  => $jk,
-                            'nama_mapel'     => ($kode_mapel_siswa !== '' ? $kode_mapel_siswa : $nama_mapel_siswa),
-                            'nama_mapel_lengkap' => $nama_mapel_siswa,
-                            'waktu_selesai'  => $waktu_selesai_timestamp, 
-                            'waktu_jeda'     => $waktu_jeda_ts, 
-                            'progress'       => $progress_persen,
-                            'benar'          => $benar_tampil,
-                            'salah'          => $salah_tampil,
-                            'skor'           => $nilai_tampil, 
-                            'bobot_status'   => $bobot_status,  
-                            'nilai_internal' => $nilai_internal, 
-                            'status'         => $status,
-                            'id_jadwal'      => $id_j,
-                            'id_bank'        => $id_b 
-                        ];
-
-                        $mapel_tampil = ($kode_mapel_siswa !== '' ? $kode_mapel_siswa : $nama_mapel_siswa);
-                        if (!in_array($mapel_tampil, $list_mapel_aktif)) { $list_mapel_aktif[] = $mapel_tampil; }
-                        if (!in_array($kelas_siswa, $list_kelas_aktif)) { $list_kelas_aktif[] = $kelas_siswa; }
-                    }
+                    $list_mapel_aktif[$mapel_tampil] = $mapel_tampil;
+                    $list_kelas_aktif[$kelas_siswa]  = $kelas_siswa;
                 }
             }
         }
     }
-    
+
+    $list_mapel_aktif = array_values($list_mapel_aktif);
+    $list_kelas_aktif = array_values($list_kelas_aktif);
     sort($list_mapel_aktif);
     sort($list_kelas_aktif);
 
     usort($data_siswa, function($a, $b) {
-        if ($b['nilai_internal'] !== $a['nilai_internal']) { 
-            return $b['nilai_internal'] <=> $a['nilai_internal']; 
+        if ($b['nilai_internal'] !== $a['nilai_internal']) {
+            return $b['nilai_internal'] <=> $a['nilai_internal'];
         }
         return $a['nama'] <=> $b['nama'];
     });
 
-} catch (Exception $e) { }
+    // simpan cache (tulis atomik; gagal menulis tidak apa-apa)
+    if ($cache_detik > 0) {
+        $json_cache = json_encode(['data' => $data_siswa, 'mapel' => $list_mapel_aktif, 'kelas' => $list_kelas_aktif]);
+        $dir_cache  = dirname($file_cache);
+        if ($json_cache !== false && is_dir($dir_cache) && is_writable($dir_cache)) {
+            $tmp_cache = $file_cache . '.' . getmypid() . '.tmp';
+            if (@file_put_contents($tmp_cache, $json_cache) !== false) {
+                if (!@rename($tmp_cache, $file_cache)) { @unlink($tmp_cache); }
+            }
+        }
+    }
+
+} catch (Exception $e) {
+    log_message('error', 'live_tabel: ' . $e->getMessage());
+} catch (Throwable $e) {
+    log_message('error', 'live_tabel: ' . $e->getMessage());
+}
+}
+// =====================================================================================
+// RESPONS POLLING RINGAN: ?tabel_saja=1 hanya mengirim dropdown + isi <tbody>.
+// Sebelumnya seluruh view (CSS, ikon SVG, JavaScript, +-150 kB) dikirim ulang tiap polling
+// padahal browser langsung membuang sisanya. Sekarang cukup beberapa kB.
+// =====================================================================================
+if ($CI->input->get('tabel_saja')) {
+    echo '<div><select id="filter-kelas"><option value="">-- Semua Kelas --</option>';
+    foreach ($list_kelas_aktif as $kls) { echo '<option value="' . htmlspecialchars($kls) . '">' . htmlspecialchars($kls) . '</option>'; }
+    echo '</select><select id="filter-mapel"><option value="">-- Semua Mapel --</option>';
+    foreach ($list_mapel_aktif as $mp) { echo '<option value="' . htmlspecialchars($mp) . '">' . htmlspecialchars($mp) . '</option>'; }
+    echo '</select><table><tbody id="body-tabel-live">';
+    $CI->load->view('live_tabel_rows', ['data_siswa' => $data_siswa]);
+    echo '</tbody></table></div>';
+    return;
+}
 ?>
 
 <style>
@@ -412,6 +583,26 @@ try {
         box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 2px 5px rgba(0,0,0,.18); border-radius: 6px; line-height: 1; }
     .center-btn-group .btn-xs:hover .pi { transform: scale(1.15); }
 
+    /* Tombol Bersihkan Layar (hanya menyembunyikan tampilan, data tidak dihapus) */
+    .btn-bersih-layar, .btn-tampil-lagi {
+        display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 6px;
+        height: 38px; min-width: 42px; padding: 0; border: none; border-radius: 6px; color: #ffffff;
+        font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.2s ease; white-space: nowrap;
+    }
+    .btn-bersih-layar {
+        background-color: #d97706; background-image: linear-gradient(145deg, #fbbf24 0%, #d97706 55%, #78350f 100%);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -2px 0 rgba(0,0,0,.2), 0 4px 10px rgba(180,83,9,.35);
+    }
+    .btn-bersih-layar:hover { background-image: linear-gradient(145deg, #fde68a 0%, #f59e0b 55%, #92400e 100%); transform: translateY(-1px); }
+    .btn-tampil-lagi {
+        display: none; padding: 0 12px; background-color: #2563eb;
+        background-image: linear-gradient(145deg, #60a5fa 0%, #2563eb 55%, #1e3a8a 100%);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.35), inset 0 -2px 0 rgba(0,0,0,.2), 0 4px 10px rgba(37,99,235,.35);
+    }
+    .btn-tampil-lagi.ada { display: inline-flex; }
+    .btn-tampil-lagi:hover { background-image: linear-gradient(145deg, #93c5fd 0%, #3b82f6 55%, #1e40af 100%); transform: translateY(-1px); }
+    .btn-bersih-layar:active, .btn-tampil-lagi:active { transform: translateY(0) scale(.97); }
+
     #wrapper-tabel-bypass table.table-premium-live { width: 100% !important; border-collapse: collapse !important; }
     #wrapper-tabel-bypass table.table-premium-live th {
         text-align: center !important; vertical-align: middle !important; padding: 14px 10px !important; border: none !important; background-color: #e2e8f0 !important; color: #475569 !important; font-weight: 700 !important; font-size: 13px !important; text-transform: uppercase !important; letter-spacing: 0.5px !important;
@@ -470,7 +661,7 @@ try {
     }
     .progress-bar-fill { 
         height: 100% !important; background: linear-gradient(90deg, #3b82f6 0%, #06b6d4 50%, #10b981 100%) !important; border-radius: 30px !important; position: relative !important; box-shadow: 0 1px 3px rgba(0,0,0,0.2) !important;
-        animation: barMajuGrow 1.2s cubic-bezier(0.25, 1, 0.5, 1) forwards !important;
+        animation: none !important;
     }
     .progress-bar-fill::after {
         content: '' !important; position: absolute !important; top: 1px !important; left: 2px !important; right: 2px !important; height: 45% !important; background: linear-gradient(rgba(255,255,255,0.45), rgba(255,255,255,0.05)) !important; border-radius: 30px !important; z-index: 1 !important;
@@ -481,7 +672,7 @@ try {
         position: absolute !important; top: 50% !important; right: -1px !important; transform: translateY(-50%) !important; width: 14px !important; height: 14px !important; background-color: #ffffff !important; border: 3.5px solid #06b6d4 !important; border-radius: 50% !important; box-shadow: 0 0 8px rgba(6, 182, 212, 0.9) !important; z-index: 5 !important;
     }
     .pulse-glow-node::before {
-        content: '' !important; position: absolute !important; top: -11px !important; left: -11px !important; width: 28px !important; height: 28px !important; border: 2.5px solid rgba(6, 182, 212, 0.6) !important; border-radius: 50% !important; animation: waveMelarMelingkar 1.6s infinite ease-out !important;
+        content: '' !important; position: absolute !important; top: -11px !important; left: -11px !important; width: 28px !important; height: 28px !important; border: 2.5px solid rgba(6, 182, 212, 0.6) !important; border-radius: 50% !important; animation: none !important; transform: scale(.9) !important; opacity: .4 !important;
     }
     @keyframes waveMelarMelingkar { 0% { transform: scale(0.4); opacity: 1; } 100% { transform: scale(1.6); opacity: 0; } }
     
@@ -565,13 +756,15 @@ try {
         --pj-bg: #0a1024; --pj-panel: #111a38; --pj-line: #22305f; --pj-text: #eef2ff; --pj-mute: #8d9bc8;
         --pj-live: #34d399; --pj-done: #60a5fa; --pj-gold: #fbbf24; --pj-silver: #cfd8ea; --pj-bronze: #e0905a;
         --pj-warn: #fbbf24; --pj-crit: #fb7185;
-        flex-direction: column; gap: 1em; width: 100%; height: 100%; padding: 1.5em 2.2em 1em;
+        flex-direction: column; gap: 1.4em; width: 100%; height: 100%; padding: 1.5em 2.2em 1em;
         overflow-x: auto; overflow-y: hidden; color: var(--pj-text);
         font-family: 'Bahnschrift', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
-        font-size: clamp(12px, calc(0.55vw + 0.85vh), 40px);
+        font-size: clamp(12px, calc(0.6vw + 0.9vh), 40px);
         background: radial-gradient(70em 32em at 88% -12%, rgba(59, 91, 219, 0.32), transparent 62%), var(--pj-bg);
     }
-    .pj-stage > * { min-width: 64em; flex-shrink: 0; }
+    .pj-stage > * { min-width: 78em; flex-shrink: 0; }
+    /* Elemen dengan font-size sendiri (em relatif ke font-nya) tidak boleh ikut min-width, kalau tidak halaman melebar */
+    .pj-stage > .pj-empty, .pj-stage > .pj-foot { min-width: 0; }
 
     /* Header */
     .pj-stage .pj-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 2em; }
@@ -604,26 +797,26 @@ try {
     .pj-stage .pj-exit:hover, .pj-stage .pj-exit:focus-visible { color: #fff; border-color: var(--pj-crit); outline: none; }
 
     /* Ringkasan */
-    .pj-stage .pj-stats { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--pj-panel); border: 1px solid var(--pj-line); border-radius: 1em; }
-    .pj-stage .pj-stat { padding: .85em 1.5em; border-left: 1px solid var(--pj-line); min-width: 0; }
-    .pj-stage .pj-stat:first-child { border-left: 0; }
-    .pj-stage .pj-stat b { display: block; font-size: 2.6em; font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
-    .pj-stage .pj-stat span { display: block; color: var(--pj-mute); font-size: 1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .pj-stage .st-aktif b { color: var(--pj-live); }
-    .pj-stage .st-selesai b { color: var(--pj-done); }
-    .pj-stage .st-avg b { color: #fff; }
-    .pj-stage .st-top b { color: var(--pj-gold); }
 
     /* Kolom & baris */
     .pj-stage .pj-cols, .pj-stage .pj-row {
-        display: grid; align-items: center; column-gap: 1em;
-        grid-template-columns: 3.4em minmax(13em, 2.6fr) 5.6em 7.4em minmax(10em, 1.6fr) 6.8em 3.6em 3.6em 4.8em;
+        display: grid; align-items: stretch; column-gap: 0;
+        grid-template-columns: 5em minmax(14.6em, 2.6fr) 7.2em 9em minmax(11.6em, 1.6fr) 8.4em 5.2em 5.2em 7.4em;
     }
     /* Header memakai font-size 1em agar lebar kolom (satuan em) SAMA PERSIS dengan baris data.
        Ukuran huruf header dikecilkan pada anak elemennya saja. Padding = padding baris + border 1px + padding kanan list (.3em). */
-    .pj-stage .pj-cols { box-sizing: border-box; padding: 0 calc(1.2em + 1px + .3em) 0 calc(1.5em + 1px); color: var(--pj-mute); font-size: 1em; font-weight: 600; margin-bottom: -.4em; }
-    .pj-stage .pj-cols > div { font-size: .9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .pj-stage .pj-cols > div:nth-child(1), .pj-stage .pj-cols > div:nth-child(3), .pj-stage .pj-cols > div:nth-child(4), .pj-stage .pj-cols > div:nth-child(n+6) { text-align: center; }
+    .pj-stage .pj-cols { box-sizing: border-box; padding: .8em calc(1.2em + 1px + .3em) .8em calc(1.5em + 1px); background: var(--pj-panel); border: 1px solid var(--pj-line); border-radius: .9em; color: var(--pj-mute); font-size: 1em; font-weight: 600; margin-top: 1em; margin-bottom: -.8em; }
+    .pj-stage .pj-cols > div { font-size: 1em; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pj-stage .pj-cols > div { text-align: center; }
+    /* Garis pemisah antar kolom (header & baris) */
+    .pj-stage .pj-cols > div, .pj-stage .pj-row > div { padding: 0 .3em; }
+    .pj-stage .pj-cols > div + div, .pj-stage .pj-row > div + div { box-shadow: inset 1px 0 0 var(--pj-line); }
+    .pj-stage .pj-row > div { display: flex; align-items: center; justify-content: center; }
+    .pj-stage .pj-row > .pj-name, .pj-stage .pj-row > .pj-prog { justify-content: flex-start; }
+    .pj-stage .pj-cols > div:nth-child(2), .pj-stage .pj-cols > div:nth-child(5),
+    .pj-stage .pj-row > .pj-name, .pj-stage .pj-row > .pj-prog { padding-left: .9em; padding-right: .9em; }
+    .pj-stage .pj-mapel span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pj-stage { user-select: none; -webkit-user-select: none; }
 
     .pj-stage .pj-list { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: .5em; scrollbar-width: none; -ms-overflow-style: none; padding: .3em .3em 2.6em 0;
         -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent); }
@@ -726,6 +919,9 @@ try {
     #wrapper-tabel-bypass[data-malam="1"] .pill-login.pill-off { background-color:rgba(239,68,68,.20) !important; color:#fca5a5 !important; }
     #wrapper-tabel-bypass[data-malam="1"] .center-btn-group .btn-default { background:#1e293b !important; color:#e2e8f0 !important; border-color:#475569 !important; }
     #wrapper-tabel-bypass[data-malam="1"] #body-tabel-live > tr:only-child > td { color:#94a3b8 !important; }
+    /* HEMAT CPU: tanpa animasi tak berujung dan tanpa filter bayangan pada ikon */
+    #wrapper-tabel-bypass *, #wrapper-tabel-bypass *::before, #wrapper-tabel-bypass *::after { animation: none !important; }
+    #wrapper-tabel-bypass .pi, #wrapper-tabel-bypass svg { filter: none !important; }
 </style>
 
 <?php
@@ -760,6 +956,9 @@ if ($CI->db->table_exists('master_kelas') && $CI->db->field_exists('login_aktif'
 
         <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="pi-white" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient><linearGradient id="pi-silver" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#cbd5e1"/><stop offset="1" stop-color="#64748b"/></linearGradient><linearGradient id="pi-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fde68a"/><stop offset=".5" stop-color="#f59e0b"/><stop offset="1" stop-color="#b45309"/></linearGradient><linearGradient id="pi-pink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbcfe8"/><stop offset="1" stop-color="#ec4899"/></linearGradient><linearGradient id="pi-iris" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#93c5fd"/><stop offset=".5" stop-color="#2563eb"/><stop offset="1" stop-color="#1e3a8a"/></linearGradient><linearGradient id="pi-screen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset=".6" stop-color="#2563eb"/><stop offset="1" stop-color="#1e1b4b"/></linearGradient></defs><symbol id="pi-trash" viewBox="0 0 32 32"><path d="M12.3 7.2V5.8A1.8 1.8 0 0 1 14.1 4h3.8a1.8 1.8 0 0 1 1.8 1.8v1.4" fill="none" stroke="url(#pi-silver)" stroke-width="2.2" stroke-linecap="round"/><rect x="5.5" y="7" width="21" height="4" rx="1.8" fill="url(#pi-silver)" stroke="#450a0a" stroke-opacity=".35" stroke-width=".8"/><path d="M7.8 12h16.4l-1.3 14.6a2.6 2.6 0 0 1-2.6 2.4H11.7a2.6 2.6 0 0 1-2.6-2.4z" fill="url(#pi-white)" stroke="#450a0a" stroke-opacity=".4" stroke-width=".8"/><path d="M12.6 15.5v10M16 15.5v10M19.4 15.5v10" stroke="#b91c1c" stroke-opacity=".7" stroke-width="1.8" stroke-linecap="round"/></symbol><symbol id="pi-tv" viewBox="0 0 32 32"><rect x="2.5" y="4.5" width="27" height="18" rx="3" fill="url(#pi-silver)" stroke="#020617" stroke-opacity=".45" stroke-width=".8"/><rect x="4.6" y="6.6" width="22.8" height="13.8" rx="1.7" fill="url(#pi-screen)"/><path d="M4.6 8.3a1.7 1.7 0 0 1 1.7-1.7H17L9 20.4H6.3a1.7 1.7 0 0 1-1.7-1.7z" fill="#ffffff" fill-opacity=".2"/><path d="M13.6 10.6v6.2l5.6-3.1z" fill="#ffffff"/><path d="M13 22.5h6l1.2 3.6h-8.4z" fill="url(#pi-silver)"/><rect x="8.5" y="26" width="15" height="2.6" rx="1.3" fill="url(#pi-silver)" stroke="#020617" stroke-opacity=".35" stroke-width=".7"/></symbol><symbol id="pi-lock" viewBox="0 0 32 32"><path d="M10.5 14V10a5.5 5.5 0 0 1 11 0V14" fill="none" stroke="#0f172a" stroke-opacity=".3" stroke-width="4.2" stroke-linecap="round"/><path d="M10.5 14V10a5.5 5.5 0 0 1 11 0V14" fill="none" stroke="url(#pi-silver)" stroke-width="3" stroke-linecap="round"/><rect x="5" y="14" width="22" height="15" rx="3.4" fill="url(#pi-gold)" stroke="#78350f" stroke-opacity=".55" stroke-width=".9"/><rect x="5.9" y="14.9" width="20.2" height="5" rx="2.5" fill="#ffffff" fill-opacity=".45"/><circle cx="16" cy="21" r="2.4" fill="#78350f"/><path d="M14.9 22.2h2.2l.6 4.2h-3.4z" fill="#78350f"/></symbol><symbol id="pi-pencil" viewBox="0 0 32 32"><g transform="rotate(135 16 16)"><rect x="3" y="12.3" width="5" height="7.4" rx="1.6" fill="url(#pi-pink)" stroke="#831843" stroke-opacity=".45" stroke-width=".7"/><rect x="8" y="12.3" width="3.6" height="7.4" fill="url(#pi-silver)" stroke="#334155" stroke-opacity=".5" stroke-width=".7"/><rect x="11.6" y="12.3" width="11.6" height="7.4" fill="url(#pi-gold)" stroke="#78350f" stroke-opacity=".55" stroke-width=".7"/><rect x="11.6" y="13" width="11.6" height="2" fill="#ffffff" fill-opacity=".45"/><path d="M23.2 12.3L30 16l-6.8 3.7z" fill="#fde7c3" stroke="#92400e" stroke-opacity=".5" stroke-width=".7" stroke-linejoin="round"/><path d="M27.6 14.9L30 16l-2.4 1.1z" fill="#1e293b"/></g></symbol><symbol id="pi-eye" viewBox="0 0 32 32"><path d="M2 16C6 9.5 10.5 7 16 7s10 2.5 14 9c-4 6.5-8.5 9-14 9S6 22.5 2 16z" fill="url(#pi-white)" stroke="#1e3a8a" stroke-opacity=".5" stroke-width=".9" stroke-linejoin="round"/><circle cx="16" cy="16" r="6" fill="url(#pi-iris)" stroke="#172554" stroke-opacity=".6" stroke-width=".8"/><circle cx="16" cy="16" r="2.7" fill="#0f172a"/><circle cx="14" cy="13.9" r="1.5" fill="#ffffff"/></symbol><symbol id="pi-signout" viewBox="0 0 32 32"><rect x="3.5" y="3.5" width="15" height="25" rx="2.6" fill="url(#pi-white)" stroke="#78350f" stroke-opacity=".5" stroke-width=".9"/><rect x="5.5" y="5.5" width="11" height="21" rx="1.6" fill="#fde68a" fill-opacity=".35"/><circle cx="14" cy="16" r="1.3" fill="url(#pi-gold)" stroke="#78350f" stroke-opacity=".6" stroke-width=".5"/><path d="M14.5 16h13.5M22.5 10.5l5.5 5.5-5.5 5.5" fill="none" stroke="#78350f" stroke-opacity=".55" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14.5 16h13.5M22.5 10.5l5.5 5.5-5.5 5.5" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="pi-check" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12.5" fill="url(#pi-white)" stroke="#052e16" stroke-opacity=".4" stroke-width=".9"/><path d="M9.8 16.6l4.3 4.4 8.1-9.3" fill="none" stroke="#15803d" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></symbol></svg>
         <button type="button" id="btn-hapus-ujian" class="btn-hapus-ujian" title="Hapus data ujian untuk Kelas dan Mapel yang dipilih" aria-label="Hapus data ujian kelas dan mapel yang dipilih"><svg class="pi" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#pi-trash"/></svg></button>
+
+        <button type="button" id="btn-bersih-layar" class="btn-bersih-layar" title="Bersihkan layar: kosongkan daftar siswa di layar (nilai &amp; data siswa TIDAK dihapus)" aria-label="Bersihkan layar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg></button>
+        <button type="button" id="btn-tampil-lagi" class="btn-tampil-lagi" title="Tampilkan kembali siswa yang tadi dibersihkan dari layar" aria-label="Tampilkan kembali"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg><span id="jml-bersih-teks">Tampilkan</span></button>
 
         <button type="button" id="btn-trigger-proyektor" class="btn-proyektor-live" title="Mode Proyektor" aria-label="Mode Proyektor">
             <svg class="pi" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#pi-tv"/></svg> <span id="text-btn-proyektor" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;">Mode Proyektor</span>
@@ -802,108 +1001,7 @@ if ($CI->db->table_exists('master_kelas') && $CI->db->field_exists('login_aktif'
             </tr>
         </thead>
         <tbody id="body-tabel-live">
-            <?php 
-            if (!empty($data_siswa)) :
-                $no = 1;
-                foreach ($data_siswa as $row) : 
-                    if ($row['status'] === '1' && !empty($row['waktu_jeda'])) {
-                        $tr_class = 'tr-mengerjakan';
-                        $status_badge = '<span class="badge-status-jeda">Dijeda</span>';
-                        $skor_style_class = 'nilai-live-bold';
-                        $dot_status_html = '<span class="status-dot-indicator dot-jeda" title="Dijeda"></span>';
-                    } elseif ($row['status'] === '1') {
-                        $tr_class = 'tr-mengerjakan';
-                        $status_badge = '<span class="badge-status-active">Active</span>';
-                        $skor_style_class = 'nilai-live-bold';
-                        $dot_status_html = '<span class="status-dot-indicator dot-mengerjakan" title="Sedang Mengerjakan"></span>';
-                    } else {
-                        $tr_class = 'tr-selesai';
-                        $status_badge = '<span class="badge-status-completed">Completed</span>';
-                        $skor_style_class = 'nilai-live-selesai';
-                        $dot_status_html = '<span class="status-dot-indicator dot-selesai" title="Selesai Ujian"></span>';
-                    }
-                    
-                    $nama_file_avatar = 'siswa-l.png'; 
-                    if ($row['jenis_kelamin'] === 'P' || strpos(strtolower($row['nama']), 'awa') !== false) {
-                        $nama_file_avatar = 'siswa-p.png'; 
-                    }
-
-                    $hash_cek = $row['status'] . (!empty($row['waktu_jeda']) ? 'J' : '') . '-' . $row['benar'] . '-' . $row['salah'] . '-' . $row['skor'] . '-' . $row['progress'] . '-' . urlencode($row['kelas']) . '-' . urlencode($row['nama_mapel']) . '-' . $nama_file_avatar;
-                ?>
-                    <tr class="<?= $tr_class ?>" data-id="<?= htmlspecialchars($row['row_key']) ?>" data-siswa="<?= htmlspecialchars($row['id_siswa']) ?>" data-hash="<?= $hash_cek ?>" data-selesai="<?= $row['waktu_selesai'] ?>" data-jeda="<?= intval($row['waktu_jeda']) ?>" data-status="<?= $row['status'] ?>" data-kelas="<?= htmlspecialchars($row['kelas']) ?>" data-mapel="<?= htmlspecialchars($row['nama_mapel']) ?>" data-nama="<?= htmlspecialchars($row['nama']) ?>" data-avatar="<?= base_url('assets/img/' . $nama_file_avatar) ?>" data-progress="<?= $row['progress'] ?>" data-benar="<?= $row['benar'] ?>" data-salah="<?= $row['salah'] ?>" data-skor="<?= $row['skor'] ?>">
-                        <td class="kolom-nomor-data">
-                            <div class="flex-center-wrapper txt-count"><?= $no++ ?></div>
-                        </td>
-                        <td>
-                            <div class="container-nama-center">
-                                <?= $dot_status_html ?>
-                                <div class="avatar-image-box">
-                                    <img src="<?= base_url('assets/img/' . $nama_file_avatar) ?>" alt="Avatar">
-                                </div>
-                                <div>
-                                    <span style="font-weight: 700; color: #1e293b; display: block; font-size: 14px; line-height: 1.2;">
-                                        <?= htmlspecialchars($row['nama']) ?>
-                                    </span>
-                                </div>
-                            </div>
-                        </td>
-                        <td>
-                            <div class="flex-center-wrapper txt-kelas"><?= htmlspecialchars($row['kelas']) ?></div>
-                        </td>
-                        <td>
-                            <div class="flex-center-wrapper txt-mapel" title="<?= htmlspecialchars($row['nama_mapel_lengkap']) ?>"><?= htmlspecialchars($row['nama_mapel']) ?></div>
-                        </td>
-                        <td>
-                            <div class="flex-center-wrapper countdown-render">--:--:--</div>
-                        </td>
-                        <td>
-                            <div class="progress-outer-layout">
-                                <div class="progress-labels-box">
-                                    <span class="progress-lbl-start">0%</span>
-                                    <span class="progress-lbl-text"><?= $row['progress'] ?>%</span>
-                                </div>
-                                <div class="progress-bar-bg">
-                                    <div class="progress-bar-fill" style="width: <?= $row['progress'] ?>% !important;">
-                                        <?php if ($row['progress'] >= 100) : ?>
-                                            <div class="pulse-glow-node"></div>
-                                        <?php endif; ?>
-                                    </div>
-                                </div>
-                            </div>
-                        </td>
-                        <td>
-                            <div class="flex-center-wrapper txt-count"><?= $row['benar'] ?></div>
-                        </td>
-                        <td>
-                            <div class="flex-center-wrapper txt-count"><?= $row['salah'] ?></div>
-                        </td>
-                        <td>
-                            <div class="flex-center-wrapper">
-                                <span class="<?= $skor_style_class ?>"><?= $row['skor'] ?></span>
-                            </div>
-                        </td>
-                        <td>
-                            <div class="flex-center-wrapper"><?= $status_badge ?></div>
-                        </td>
-                        <td class="kolom-aksi-data">
-                            <div class="btn-group center-btn-group">
-                                <?php 
-                                $link_edit = site_url('cbtbanksoal/buatsoal/' . $row['id_bank']);
-                                $link_koreksi = site_url('cbtnilai/detail?siswa=' . $row['id_siswa'] . '&jadwal=' . $row['id_jadwal']);
-                                ?>
-                                <a href="<?= $link_edit ?>" class="btn btn-default btn-xs" title="Edit Soal" style="border: 1px solid #cbd5e1; color: #64748b; padding: 4px 8px; background: #fff;"><svg class="pi" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#pi-pencil"/></svg></a>
-                                <a href="<?= $link_koreksi ?>" class="btn btn-primary btn-xs" title="Detail Koreksi" style="padding: 4px 8px; background-color: #3b82f6; border-color: #2563eb;"><svg class="pi" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#pi-eye"/></svg></a>
-                                <button type="button" class="btn btn-danger btn-xs btn-hapus-siswa" data-key="<?= htmlspecialchars($row['row_key']) ?>" data-nama="<?= htmlspecialchars($row['nama']) ?>" title="Reset waktu dan hapus data ujian siswa ini" style="padding: 4px 8px; background-color: #dc2626; border-color: #b91c1c; color: #fff;"><svg class="pi" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#pi-trash"/></svg></button>
-                                <button type="button" class="btn btn-warning btn-xs btn-izin-keluar" data-siswa="<?= htmlspecialchars($row['id_siswa']) ?>" data-nama="<?= htmlspecialchars($row['nama']) ?>" title="Izinkan siswa keluar dari aplikasi ujian" style="padding: 4px 8px; background-color: #f59e0b; border-color: #d97706; color: #fff;"><svg class="pi" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#pi-signout"/></svg></button>
-                            </div>
-                        </td>
-                    </tr>
-                <?php endforeach; ?>
-            <?php else: ?>
-                <tr>
-                    <td colspan="11" style="padding: 30px !important; color: #94a3b8;">Belum ada data siswa yang aktif mengikuti ujian hari ini.</td>
-                </tr>
-            <?php endif; ?>
+            <?php $CI->load->view('live_tabel_rows', ['data_siswa' => $data_siswa]); ?>
         </tbody>
     </table>
 
@@ -911,7 +1009,6 @@ if ($CI->db->table_exists('master_kelas') && $CI->db->field_exists('login_aktif'
         <header class="pj-head">
             <div class="pj-head-left">
                 <div class="pj-title">
-                    <h1>Pantauan Ujian Langsung</h1>
                     <span class="pj-livebadge"><i></i>Langsung</span>
                 </div>
                 <div class="pj-filters">
@@ -928,13 +1025,6 @@ if ($CI->db->table_exists('master_kelas') && $CI->db->field_exists('login_aktif'
             </div>
         </header>
 
-        <section class="pj-stats">
-            <div class="pj-stat st-aktif"><b id="pj-st-aktif">0</b><span>Sedang mengerjakan</span></div>
-            <div class="pj-stat st-selesai"><b id="pj-st-selesai">0</b><span>Sudah selesai</span></div>
-            <div class="pj-stat st-avg"><b id="pj-st-avg">0.0</b><span>Rata-rata skor</span></div>
-            <div class="pj-stat st-top"><b id="pj-st-top">0</b><span id="pj-st-topname">Skor tertinggi</span></div>
-        </section>
-
         <div class="pj-cols">
             <div>No</div><div>Nama</div><div>Kelas</div><div>Mapel</div><div>Progres</div>
             <div>Sisa waktu</div><div>Benar</div><div>Salah</div><div>Skor</div>
@@ -944,7 +1034,7 @@ if ($CI->db->table_exists('master_kelas') && $CI->db->field_exists('login_aktif'
         <div class="pj-empty" id="pj-empty">Belum ada peserta yang mengerjakan ujian.<br>Data muncul otomatis saat siswa mulai.</div>
 
         <footer class="pj-foot">
-            <span id="pj-foot-sync">Diperbarui otomatis tiap 4 detik</span>
+            <span id="pj-foot-sync">Diperbarui otomatis</span>
             <span>Daftar bergulir otomatis jika peserta banyak</span>
         </footer>
     </div>
@@ -952,115 +1042,222 @@ if ($CI->db->table_exists('master_kelas') && $CI->db->field_exists('login_aktif'
 
 <script type="text/javascript">
 $(document).ready(function() {
+    var INTERVAL_POLL      = 8000;   // jeda normal (ms) antar pembaruan, dihitung SETELAH pembaruan sebelumnya selesai
+    var INTERVAL_IDLE      = 15000;  // jeda bila data sudah 3x berturut-turut tidak berubah (mis. belum ada ujian)
+    var INTERVAL_PROYEKTOR = 5000;   // Mode Proyektor perlu data lebih segar
+    var sedangFetch = false;
+    var tanpaPerubahan = 0;
+    var htmlTerakhir = null;         // isi balasan terakhir: bila sama persis, tidak perlu diurai ulang
+    var cacheCountdown = null;       // daftar {tr, el, n}: hitung mundur tidak perlu mencari elemen lagi tiap detik
+    var hasOwn = Object.prototype.hasOwnProperty;
+
+    function modeProyektorAktif() {
+        var w = document.getElementById('wrapper-tabel-bypass');
+        return !!(w && w.classList.contains('mode-proyektor-aktif'));
+    }
+
     function eksekusiFilterGabungan() {
-        var kelasTerpilih = $('#filter-kelas').val();
-        var mapelTerpilih = $('#filter-mapel').val();
+        var kelasTerpilih = $('#filter-kelas').val() || '';
+        var mapelTerpilih = $('#filter-mapel').val() || '';
+        var baris = document.querySelectorAll('#body-tabel-live tr');
 
-        $('#body-tabel-live tr').each(function() {
-            var kelasBaris = $(this).data('kelas');
-            var mapelBaris = $(this).data('mapel');
-            
-            var cocokKelas = (kelasTerpilih === "" || kelasBaris == kelasTerpilih);
-            var cocokMapel = (mapelTerpilih === "" || mapelBaris == mapelTerpilih);
+        for (var i = 0; i < baris.length; i++) {
+            var tr = baris[i];
+            var cocokKelas = (kelasTerpilih === '' || tr.getAttribute('data-kelas') === kelasTerpilih);
+            var cocokMapel = (mapelTerpilih === '' || tr.getAttribute('data-mapel') === mapelTerpilih);
+            var dibersihkan = !!(window.LiveBersih && window.LiveBersih.has(tr.getAttribute('data-id')));
+            var tampil = (cocokKelas && cocokMapel && !dibersihkan) ? '' : 'none';
+            if (tr.style.display !== tampil) { tr.style.display = tampil; }
+        }
+        if (window.LiveBersih) { window.LiveBersih.updateUI(); }
+    }
 
-            if (cocokKelas && cocokMapel) { $(this).show(); } else { $(this).hide(); }
-        });
+    function bangunCacheCountdown() {
+        var tbody = document.getElementById('body-tabel-live');
+        var baris = document.querySelectorAll('#body-tabel-live tr[data-id]');
+        cacheCountdown = [];
+        cacheCountdown.n = tbody ? tbody.childElementCount : 0;
+        for (var i = 0; i < baris.length; i++) {
+            var el = baris[i].querySelector('.countdown-render');
+            if (el) { cacheCountdown.push({ tr: baris[i], el: el }); }
+        }
+    }
+
+    function jalankanCountdownSiswa(ulang) {
+        // Tab tidak terlihat: tidak ada yang perlu digambar (kecuali Mode Proyektor)
+        if (document.hidden && !modeProyektorAktif()) { return; }
+
+        var tbody = document.getElementById('body-tabel-live');
+        if (cacheCountdown === null || (tbody && cacheCountdown.n !== tbody.childElementCount)) { bangunCacheCountdown(); }
+
+        var sekarang = Math.floor(Date.now() / 1000);
+
+        for (var i = 0; i < cacheCountdown.length; i++) {
+            var tr = cacheCountdown[i].tr, el = cacheCountdown[i].el;
+            // Baris/sel diganti atau dihapus oleh skrip lain: susun ulang daftar lalu coba sekali lagi
+            if (!tr.isConnected || !el.isConnected) {
+                cacheCountdown = null;
+                if (!ulang) { jalankanCountdownSiswa(true); }
+                return;
+            }
+            if (tr.style.display === 'none') { continue; }
+
+            // Struktur HTML dibuat sekali; tiap detik hanya teksnya yang diganti (nodeValue).
+            // Mengganti innerHTML tiap detik memicu pengamat DOM milik Tailwind CDN dan membuat CPU tinggi.
+            var kunci, teks, jedaFlag = false;
+            if (tr.getAttribute('data-status') === 'selesai') {
+                kunci = 'f'; teks = 'Selesai';
+            } else {
+                var tsSelesai = parseInt(tr.getAttribute('data-selesai'), 10) || 0;
+                if (!tsSelesai) {
+                    kunci = 'f'; teks = '--:--';
+                } else {
+                    var tsJeda = parseInt(tr.getAttribute('data-jeda'), 10) || 0;
+                    var sisaDetik = tsSelesai - (tsJeda > 0 ? tsJeda : sekarang);
+                    if (sisaDetik > 0) {
+                        var jam = Math.floor(sisaDetik / 3600);
+                        var menit = Math.floor((sisaDetik % 3600) / 60);
+                        var detik = sisaDetik % 60;
+                        teks = (jam > 0 ? (jam < 10 ? '0' + jam : jam) + ':' : '') + (menit < 10 ? '0' + menit : menit) + ':' + (detik < 10 ? '0' + detik : detik);
+                        jedaFlag = tsJeda > 0;
+                        kunci = jedaFlag ? 'tj' : 't';
+                    } else {
+                        kunci = 'h'; teks = 'Waktu Habis';
+                    }
+                }
+            }
+            if (el.__kunci !== kunci) {
+                var htmlAwal;
+                if (kunci === 'f') { htmlAwal = '<span class="countdown-finished"></span>'; }
+                else if (kunci === 'h') { htmlAwal = '<span class="countdown-finished" style="color: #ef4444; font-weight:bold;"></span>'; }
+                else { htmlAwal = '<span class="countdown-timer"></span>' + (kunci === 'tj' ? '<span class="countdown-jeda">&#9208; jeda</span>' : ''); }
+                el.innerHTML = htmlAwal;
+                el.__kunci = kunci; el.__teks = null;
+                el.__node = document.createTextNode('');
+                el.firstChild.appendChild(el.__node);
+            }
+            if (el.__teks !== teks) { el.__node.nodeValue = teks; el.__teks = teks; }
+        }
     }
 
     $(document).on('change', '#filter-kelas, #filter-mapel', function() {
         eksekusiFilterGabungan();
+        jalankanCountdownSiswa();
     });
-
-    function jalankanCountdownSiswa() {
-        var sekarang = Math.floor(Date.now() / 1000); 
-
-        $('#body-tabel-live tr').each(function() {
-            var statusSiswa = $(this).data('status');
-            var timestampSelesai = parseInt($(this).data('selesai'));
-            var elementTampil = $(this).find('.countdown-render');
-
-            if (statusSiswa === 'selesai') {
-                elementTampil.html('<span class="countdown-finished">Selesai</span>');
-                return;
-            }
-
-            if (!timestampSelesai || timestampSelesai === 0) {
-                elementTampil.html('<span class="countdown-finished">--:--</span>');
-                return;
-            }
-
-            var tsJeda = parseInt($(this).attr('data-jeda')) || 0;
-            var sisaDetik = timestampSelesai - (tsJeda > 0 ? tsJeda : sekarang);
-
-            if (sisaDetik > 0) {
-                var jam = Math.floor(sisaDetik / 3600);
-                var menit = Math.floor((sisaDetik % 3600) / 60);
-                var detik = sisaDetik % 60;
-
-                var teksJam = jam > 0 ? (jam < 10 ? '0' + jam : jam) + ':' : '';
-                var teksMenit = (menit < 10 ? '0' + menit : menit) + ':';
-                var teksDetik = detik < 10 ? '0' + detik : detik;
-
-                elementTampil.html('<span class="countdown-timer">' + teksJam + teksMenit + teksDetik + '</span>' + (tsJeda > 0 ? '<span class="countdown-jeda">&#9208; jeda</span>' : ''));
-            } else {
-                elementTampil.html('<span class="countdown-finished" style="color: #ef4444; font-weight:bold;">Waktu Habis</span>');
-            }
-        });
-    }
 
     if (window.liveTimerInterval) { clearInterval(window.liveTimerInterval); }
     window.liveTimerInterval = setInterval(jalankanCountdownSiswa, 1000);
-    jalankanCountdownSiswa(); 
+    jalankanCountdownSiswa();
 
-    if (window.liveSmartInterval) { clearInterval(window.liveSmartInterval); }
-    window.liveSmartInterval = setInterval(function() {
-        var kelasSebelumReload = $('#filter-kelas').val();
-        var mapelSebelumReload = $('#filter-mapel').val();
+    // ---------------------------------------------------------------------------------
+    // PEMBARUAN OTOMATIS TABEL
+    // - Memakai ?tabel_saja=1 (controller hanya merender tabel, bukan seluruh dashboard).
+    // - setTimeout berantai: permintaan berikutnya baru dijadwalkan setelah yang sebelumnya
+    //   selesai, jadi permintaan tidak pernah menumpuk walau server sedang lambat.
+    // - Jeda otomatis melebar (INTERVAL_IDLE) bila data tidak berubah, dan kembali normal saat ada perubahan.
+    // - Balasan yang isinya sama persis dengan sebelumnya tidak diurai sama sekali.
+    // - Hanya baris yang BERUBAH (data-hash beda) yang dibuat ulang; baris lain dibiarkan apa adanya,
+    //   jadi tidak ada ratusan elemen dibongkar-pasang tiap pembaruan.
+    // - Ditunda saat tab tidak terlihat (kecuali Mode Proyektor).
+    // ---------------------------------------------------------------------------------
+    function intervalBerikut() {
+        if (document.hidden && !modeProyektorAktif()) { return INTERVAL_IDLE; }
+        if (modeProyektorAktif()) { return INTERVAL_PROYEKTOR; }
+        return tanpaPerubahan >= 3 ? INTERVAL_IDLE : INTERVAL_POLL;
+    }
 
-        $.ajax({
-            url: window.location.href + (window.location.href.indexOf('?') >= 0 ? '&' : '?') + 'live_nocache=' + new Date().getTime(),
-            type: 'GET',
-            cache: false,
-            success: function(responHtml) {
-                if (window.PJ) { window.PJ.touch(); }
-                var htmlBaru = $(responHtml);
-                var tbodyBaru = htmlBaru.find('#body-tabel-live');
-                var dKelasBaru = htmlBaru.find('#filter-kelas');
-                var dMapelBaru = htmlBaru.find('#filter-mapel');
+    function jadwalkanPoll(ms) {
+        if (window.liveSmartTimeout) { clearTimeout(window.liveSmartTimeout); }
+        window.liveSmartTimeout = setTimeout(pollTabel, ms || intervalBerikut());
+    }
 
-                if (tbodyBaru.length > 0) {
-                    var trBaru = tbodyBaru.find('tr');
-                    var adaPerubahan = false;
+    // Mengembalikan true bila isi tabel benar-benar berubah
+    function prosesRespon(responHtml) {
+        if (window.PJ) { window.PJ.touch(); }
 
-                    if ($('#body-tabel-live tr').length !== trBaru.length) { adaPerubahan = true; }
+        var teks = String(responHtml);
+        if (teks === htmlTerakhir) { return false; }
 
-                    trBaru.each(function() {
-                        var idSiswa = $(this).data('id');
-                        var hashBaru = $(this).data('hash');
-                        var barisLama = $('#body-tabel-live tr[data-id="' + idSiswa + '"]');
+        // DOMParser: skrip tidak dijalankan, gambar tidak dimuat
+        var doc = new DOMParser().parseFromString(teks, 'text/html');
+        var tbodyBaru = doc.getElementById('body-tabel-live');
+        var tbodyLama = document.getElementById('body-tabel-live');
+        if (!tbodyBaru || !tbodyLama) { return false; }   // mis. sesi habis -> halaman login: abaikan
+        htmlTerakhir = teks;
 
-                        if (barisLama.length > 0) {
-                            var hashLama = barisLama.data('hash');
-                            if (hashLama !== hashBaru) { adaPerubahan = true; }
-                        } else { adaPerubahan = true; }
-                    });
+        var i, lama = {}, kosongLama = null, anakLama = tbodyLama.children;
+        for (i = 0; i < anakLama.length; i++) {
+            var idL = anakLama[i].getAttribute('data-id');
+            if (idL === null) { if (!kosongLama) { kosongLama = anakLama[i]; } }
+            else if (!hasOwn.call(lama, idL)) { lama[idL] = anakLama[i]; }
+        }
 
-                    if (!adaPerubahan) { return; }
-
-                    $('#body-tabel-live').html(tbodyBaru.html());
-                    if(dKelasBaru.length > 0) { $('#filter-kelas').html(dKelasBaru.html()); }
-                    if(dMapelBaru.length > 0) { $('#filter-mapel').html(dMapelBaru.html()); }
-
-                    $('#filter-kelas').val(kelasSebelumReload);
-                    $('#filter-mapel').val(mapelSebelumReload);
-
-                    jalankanCountdownSiswa(); 
-                    eksekusiFilterGabungan();
-                    if (window.PJ) { window.PJ.refresh(); }
+        var anakBaru = tbodyBaru.children, urutan = [], dipakai = {}, kosongDipakai = false, berubah = false;
+        for (i = 0; i < anakBaru.length; i++) {
+            var nb = anakBaru[i], idB = nb.getAttribute('data-id'), node = null;
+            if (idB === null) {
+                // baris pesan "belum ada data": pakai yang lama bila tulisannya sama
+                if (kosongLama && !kosongDipakai && kosongLama.textContent.trim() === nb.textContent.trim()) {
+                    node = kosongLama; kosongDipakai = true;
                 }
+            } else if (hasOwn.call(lama, idB) && !hasOwn.call(dipakai, idB) &&
+                       lama[idB].getAttribute('data-hash') === nb.getAttribute('data-hash')) {
+                node = lama[idB]; dipakai[idB] = true;
             }
+            if (!node) { node = document.importNode(nb, true); berubah = true; }
+            urutan.push(node);
+        }
+
+        // Susun sesuai urutan baru, sentuh DOM hanya di tempat yang berbeda
+        var cur = tbodyLama.firstElementChild;
+        for (i = 0; i < urutan.length; i++) {
+            if (cur === urutan[i]) { cur = cur.nextElementSibling; }
+            else { tbodyLama.insertBefore(urutan[i], cur); berubah = true; }
+        }
+        while (cur) { var nx = cur.nextElementSibling; tbodyLama.removeChild(cur); cur = nx; berubah = true; }
+
+        if (!berubah) { return false; }
+
+        // Isi dropdown hanya diganti bila berubah (supaya dropdown yang sedang dibuka tidak menutup sendiri)
+        var selK = document.getElementById('filter-kelas'), selM = document.getElementById('filter-mapel');
+        var dK = doc.getElementById('filter-kelas'), dM = doc.getElementById('filter-mapel');
+        var kelasSebelum = selK ? selK.value : '', mapelSebelum = selM ? selM.value : '';
+        if (selK && dK && selK.innerHTML !== dK.innerHTML) { selK.innerHTML = dK.innerHTML; selK.value = kelasSebelum; }
+        if (selM && dM && selM.innerHTML !== dM.innerHTML) { selM.innerHTML = dM.innerHTML; selM.value = mapelSebelum; }
+
+        cacheCountdown = null;
+        eksekusiFilterGabungan();
+        jalankanCountdownSiswa();
+        if (window.PJ) { window.PJ.refresh(); }
+        if (window.__sinkronIzin) { setTimeout(window.__sinkronIzin, 100); }
+        return true;
+    }
+
+    function pollTabel() {
+        if ((document.hidden && !modeProyektorAktif()) || sedangFetch) { jadwalkanPoll(); return; }
+        sedangFetch = true;
+
+        var u = window.location.href.split('#')[0];
+        u += (u.indexOf('?') >= 0 ? '&' : '?') + 'tabel_saja=1';   // cache:false di bawah sudah menambah parameter anti-cache
+
+        $.ajax({ url: u, type: 'GET', cache: false, timeout: 20000 })
+        .done(function(responHtml) {
+            var berubah = prosesRespon(responHtml);
+            tanpaPerubahan = berubah ? 0 : tanpaPerubahan + 1;
+        })
+        .always(function() { sedangFetch = false; jadwalkanPoll(); });
+    }
+
+    if (window.liveSmartInterval) { clearInterval(window.liveSmartInterval); }   // sisa versi lama (jika ada)
+    jadwalkanPoll();
+
+    // Kembali ke tab ini: segarkan segera
+    if (!window.__livePollVisibilitas) {
+        window.__livePollVisibilitas = true;
+        document.addEventListener('visibilitychange', function() {
+            if (!document.hidden) { tanpaPerubahan = 0; jadwalkanPoll(150); }
         });
-    }, 4000); 
+    }
 });
 </script>
 
@@ -1082,7 +1279,7 @@ $(document).ready(function() {
     function on(t, ev, fn, opt) { t.addEventListener(ev, fn, opt); listeners.push([t, ev, fn, opt]); }
     function pad(n) { return n < 10 ? '0' + n : '' + n; }
     function jam(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
-    function setText(el, v) { if (el && el.textContent !== String(v)) { el.textContent = v; } }
+    function setText(el, v) { if (!el) { return; } v = String(v); if (el.firstChild && el.firstChild.nodeType === 3 && el.childNodes.length === 1) { if (el.firstChild.nodeValue !== v) { el.firstChild.nodeValue = v; } } else if (el.textContent !== v) { el.textContent = v; } }
 
     /* ---------- Data ---------- */
     function ambilBaris() {
@@ -1093,6 +1290,7 @@ $(document).ready(function() {
         for (var i = 0; i < trs.length; i++) {
             var t = trs[i], k = t.getAttribute('data-kelas'), m = t.getAttribute('data-mapel');
             if ((fk && k !== fk) || (fm && m !== fm)) { continue; }
+            if (window.LiveBersih && window.LiveBersih.has(t.getAttribute('data-id'))) { continue; }   // sudah dibersihkan dari layar
             out.push({
                 id: t.getAttribute('data-id'), nama: t.getAttribute('data-nama') || '', kelas: k, mapel: m,
                 avatar: t.getAttribute('data-avatar') || '',
@@ -1127,12 +1325,12 @@ $(document).ready(function() {
         el.innerHTML =
             '<div class="pj-rank"><span></span></div>' +
             '<div class="pj-name"><img alt=""><span class="pj-nm"></span></div>' +
-            '<div class="pj-kelas"></div><div class="pj-mapel"></div>' +
+            '<div class="pj-kelas"></div><div class="pj-mapel"><span></span></div>' +
             '<div class="pj-prog"><div class="pj-bar"><i></i></div><b></b></div>' +
             '<div class="pj-time"></div><div class="pj-num ok"></div><div class="pj-num bad"></div><div class="pj-skor"></div>';
         el._r = {
             rank: el.querySelector('.pj-rank span'), img: el.querySelector('img'), nm: el.querySelector('.pj-nm'),
-            kelas: el.querySelector('.pj-kelas'), mapel: el.querySelector('.pj-mapel'),
+            kelas: el.querySelector('.pj-kelas'), mapel: el.querySelector('.pj-mapel span'),
             bar: el.querySelector('.pj-bar i'), pct: el.querySelector('.pj-prog b'), time: el.querySelector('.pj-time'),
             ok: el.querySelector('.pj-num.ok'), bad: el.querySelector('.pj-num.bad'), skor: el.querySelector('.pj-skor')
         };
@@ -1170,7 +1368,6 @@ $(document).ready(function() {
         var rows = ambilBaris(), existing = {}, next = {}, seen = {}, i;
         for (i = 0; i < list.children.length; i++) { existing[list.children[i].getAttribute('data-id')] = list.children[i]; }
 
-        var aktif = 0, selesai = 0, total = 0, maxS = -1, maxN = '';
         for (i = 0; i < rows.length; i++) {
             var r = rows[i], no = i + 1, el = existing[r.id], baru = !el, prev = st.prev[r.id];
             seen[r.id] = true;
@@ -1189,9 +1386,6 @@ $(document).ready(function() {
             if (cur !== el) { list.insertBefore(el, cur || null); }
             next[r.id] = { hash: r.hash, no: no };
 
-            if (r.status === '1') { aktif++; } else { selesai++; }
-            total += r.skor;
-            if (r.skor > maxS) { maxS = r.skor; maxN = r.nama; }
         }
         for (var id in existing) { if (!seen[id] && existing[id].parentNode) { list.removeChild(existing[id]); } }
         st.prev = next; st.first = false;
@@ -1199,11 +1393,6 @@ $(document).ready(function() {
         list.style.display = rows.length ? 'flex' : 'none';
         empty.style.display = rows.length ? 'none' : 'flex';
 
-        setText(byId('pj-st-aktif'), aktif);
-        setText(byId('pj-st-selesai'), selesai);
-        setText(byId('pj-st-avg'), rows.length ? (Math.round(total / rows.length * 10) / 10).toFixed(1) : '0.0');
-        setText(byId('pj-st-top'), rows.length ? (Math.round(maxS * 10) / 10) : '0');
-        setText(byId('pj-st-topname'), rows.length ? 'Tertinggi: ' + maxN : 'Skor tertinggi');
         tick();
     }
 
@@ -1231,7 +1420,7 @@ $(document).ready(function() {
             setText(t, txt);
             if (t.className !== cls) { t.className = cls; }
         }
-        setText(byId('pj-foot-sync'), 'Diperbarui otomatis tiap 4 detik. Terakhir: ' + jam(new Date(st.lastSync)));
+        setText(byId('pj-foot-sync'), 'Diperbarui otomatis. Terakhir: ' + jam(new Date(st.lastSync)));
     }
 
     /* ---------- Gulir otomatis kalau peserta lebih banyak dari layar ---------- */
@@ -1510,7 +1699,9 @@ $(document).ready(function() {
     function eksporNilai() {
         var rows = [];
         document.querySelectorAll('#body-tabel-live tr[data-id]').forEach(function (tr) {
-            if (tr.style.display === 'none') return; // ikuti filter Kelas & Mapel
+            // Ikuti filter Kelas & Mapel. Siswa yang hanya "dibersihkan dari layar" TETAP ikut diexport (datanya masih ada).
+            var fk = document.getElementById('filter-kelas').value, fm = document.getElementById('filter-mapel').value;
+            if ((fk && tr.dataset.kelas !== fk) || (fm && tr.dataset.mapel !== fm)) return;
             var d = tr.dataset;
             rows.push({
                 nama: d.nama, kelas: d.kelas, mapel: d.mapel,
@@ -1644,9 +1835,12 @@ $(document).ready(function() {
     }
 
     // Ambil status terbaru semua tombol yang sedang tampil
+    var sedangSinkron = false;
     function sinkron() {
+        if (document.hidden || sedangSinkron) { return; }
         var tombol = document.querySelectorAll('.btn-izin-keluar');
         if (!tombol.length) { return; }
+        sedangSinkron = true;
         var ids = [];
         for (var i = 0; i < tombol.length; i++) { ids.push(tombol[i].getAttribute('data-siswa')); }
         // fetch (bukan jQuery ajax) agar tidak memicu ajaxSuccess di dashboard yang menyusun ulang tabel
@@ -1661,7 +1855,8 @@ $(document).ready(function() {
                 tampil(b, res.data && res.data[id] == 1);
             }
         })
-        .catch(function () {});
+        .catch(function () {})
+        .then(function () { sedangSinkron = false; });
     }
 
     document.addEventListener('click', function (e) {
@@ -1690,24 +1885,11 @@ $(document).ready(function() {
         .always(function () { b.__sibuk = false; });
     });
 
-    // Tabel dimuat ulang otomatis: sinkronkan lagi begitu tombol baru muncul
-    var tunda = null;
-    new MutationObserver(function (daftar) {
-        for (var i = 0; i < daftar.length; i++) {
-            var tambah = daftar[i].addedNodes;
-            for (var j = 0; j < tambah.length; j++) {
-                var n = tambah[j];
-                if (n.nodeType === 1 && ((n.matches && n.matches('.btn-izin-keluar')) || (n.querySelector && n.querySelector('.btn-izin-keluar')))) {
-                    clearTimeout(tunda);
-                    tunda = setTimeout(sinkron, 150);
-                    return;
-                }
-            }
-        }
-    }).observe(document.body, { childList: true, subtree: true });
+    // Dipanggil dari pembaruan tabel (tanpa MutationObserver pada seluruh halaman)
+    window.__sinkronIzin = sinkron;
 
     sinkron();
-    setInterval(sinkron, 5000);
+    setInterval(sinkron, 20000);
 })();
 </script>
 
@@ -1816,6 +1998,95 @@ $(document).ready(function() {
 </script>
 
 <script type="text/javascript">
+/* =========================================================================
+   BERSIHKAN LAYAR: kosongkan daftar siswa di layar TANPA menghapus apa pun di database.
+   - Hanya menyembunyikan baris yang sedang tampil (ikut filter Kelas & Mapel).
+   - Daftar baris yang disembunyikan disimpan di browser (localStorage) untuk HARI INI,
+     jadi tetap kosong walau halaman dimuat ulang. Besok otomatis bersih sendiri.
+   - Siswa baru yang mulai ujian setelah itu tetap muncul seperti biasa.
+   - Tombol "Tampilkan" mengembalikan semuanya.
+   ========================================================================= */
+(function () {
+    var PREFIX = 'live_tabel_bersih_';
+    function p2(n) { return n < 10 ? '0' + n : '' + n; }
+    var d0 = new Date();
+    var KUNCI = PREFIX + d0.getFullYear() + '-' + p2(d0.getMonth() + 1) + '-' + p2(d0.getDate());
+    var daftar = {};
+    var hasOwn = Object.prototype.hasOwnProperty;
+
+    try {
+        var raw = window.localStorage.getItem(KUNCI);
+        if (raw) { JSON.parse(raw).forEach(function (k) { daftar[k] = 1; }); }
+        // buang catatan hari-hari sebelumnya
+        for (var i = window.localStorage.length - 1; i >= 0; i--) {
+            var nm = window.localStorage.key(i);
+            if (nm && nm.indexOf(PREFIX) === 0 && nm !== KUNCI) { window.localStorage.removeItem(nm); }
+        }
+    } catch (e) { /* localStorage tidak tersedia: tetap jalan, hanya tidak bertahan setelah muat ulang */ }
+
+    function simpan() {
+        try { window.localStorage.setItem(KUNCI, JSON.stringify(Object.keys(daftar))); } catch (e) {}
+    }
+
+    function barisTampil() {
+        var out = [], trs = document.querySelectorAll('#body-tabel-live tr[data-id]');
+        for (var i = 0; i < trs.length; i++) { if (trs[i].style.display !== 'none') { out.push(trs[i]); } }
+        return out;
+    }
+
+    function terapkan() {
+        // Memicu penyaringan ulang (tabel + peringkat + kartu statistik) lewat event change yang sudah ada
+        if (window.jQuery) { window.jQuery('#filter-kelas').trigger('change'); }
+        if (window.PJ) { window.PJ.refresh(); }
+        updateUI();
+    }
+
+    function updateUI() {
+        var btn = document.getElementById('btn-tampil-lagi');
+        if (!btn) { return; }
+        var n = 0, trs = document.querySelectorAll('#body-tabel-live tr[data-id]');
+        for (var i = 0; i < trs.length; i++) { if (hasOwn.call(daftar, trs[i].getAttribute('data-id'))) { n++; } }
+        var teks = document.getElementById('jml-bersih-teks');
+        if (teks) { var t = 'Tampilkan (' + n + ')'; if (teks.textContent !== t) { teks.textContent = t; } }
+        if (btn.classList.contains('ada') !== (n > 0)) { btn.classList.toggle('ada', n > 0); }
+    }
+
+    window.LiveBersih = {
+        has: function (id) { return id !== null && id !== undefined && hasOwn.call(daftar, id); },
+        updateUI: updateUI
+    };
+
+    if (window.__bersihLayarTerpasang) { updateUI(); return; }
+    window.__bersihLayarTerpasang = true;
+
+    document.addEventListener('click', function (e) {
+        if (!e.target.closest) { return; }
+
+        if (e.target.closest('#btn-bersih-layar')) {
+            var baris = barisTampil();
+            if (!baris.length) { alert('Tidak ada siswa di layar untuk dibersihkan.'); return; }
+            if (!confirm('Bersihkan ' + baris.length + ' siswa dari layar?\n\n'
+                       + 'Ini HANYA mengosongkan tampilan. Nilai dan data siswa TIDAK dihapus dan tetap tersimpan.\n'
+                       + 'Klik tombol "Tampilkan" untuk memunculkannya lagi.')) { return; }
+            for (var i = 0; i < baris.length; i++) { daftar[baris[i].getAttribute('data-id')] = 1; }
+            simpan();
+            terapkan();
+            return;
+        }
+
+        if (e.target.closest('#btn-tampil-lagi')) {
+            daftar = {};
+            window.LiveBersih.has = function (id) { return id !== null && id !== undefined && hasOwn.call(daftar, id); };
+            simpan();
+            terapkan();
+        }
+    });
+
+    updateUI();
+})();
+</script>
+
+<script type="text/javascript">
 /* Pesan galat yang menjelaskan penyebab (kode HTTP dan isi balasan server) */
 window.pesanGagal = function (xhr) {
     var isi = String((xhr && xhr.responseText) || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1826,247 +2097,7 @@ window.pesanGagal = function (xhr) {
 };
 </script>
 
-<style>
-/* =================================================================================== */
-/* LIQUID HIGHLIGHT — blob cair yang meluncur & melar antar item (toolbar, baris, kartu) */
-/* =================================================================================== */
-.lq-blob {
-    position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0;
-    pointer-events: none; opacity: 0; --rgb: 20,184,166;
-    will-change: left, top, width, height;
-}
-.lq-blob.lq-on { opacity: 1; }
-.lq-blob.lq-track { transition: none !important; }
-
-@keyframes lqMorph {
-    0%, 100% { border-radius: 14px 12px 15px 13px / 13px 15px 12px 14px; }
-    50%      { border-radius: 12px 16px 12px 15px / 15px 12px 16px 12px; }
-}
-@keyframes lqMorphCard {
-    0%, 100% { border-radius: 26px 22px 28px 24px / 24px 28px 22px 26px; }
-    50%      { border-radius: 22px 28px 24px 26px / 28px 22px 26px 24px; }
-}
-
-/* Toolbar: halo berwarna di sekeliling tombol (warna tombol sendiri tidak diubah) */
-#wrapper-tabel-bypass .filter-live-container { position: relative; }
-#wrapper-tabel-bypass .filter-live-container > *:not(.lq-blob),
-#wrapper-tabel-bypass .login-ctrl-bar > * { position: relative; z-index: 1; }
-.lq-btn {
-    border-radius: 14px;
-    background: rgba(var(--rgb), .20);
-    box-shadow: 0 0 0 1px rgba(var(--rgb), .38),
-                0 0 14px 3px rgba(var(--rgb), .45),
-                0 0 32px 8px rgba(var(--rgb), .22);
-    animation: lqMorph 4.5s ease-in-out infinite;
-}
-
-/* Baris tabel: sorotan selebar baris dengan "bead" bercahaya di belakang nomor */
-#wrapper-tabel-bypass:not(.mode-proyektor-aktif) { position: relative; }
-#wrapper-tabel-bypass table.table-premium-live { position: relative; z-index: 1; }
-.lq-row {
-    border-radius: 12px;
-    background:
-        radial-gradient(circle at 34px 50%, rgba(var(--rgb), .38) 0, rgba(var(--rgb), 0) 46px),
-        linear-gradient(90deg, rgba(var(--rgb), .10), rgba(var(--rgb), .04));
-    box-shadow: inset 3px 0 0 rgba(var(--rgb), .9), 0 4px 16px rgba(var(--rgb), .16);
-}
-#wrapper-tabel-bypass.lq-rows-on table.table-premium-live tbody tr:hover { background-color: transparent !important; }
-#wrapper-tabel-bypass.lq-rows-on table.table-premium-live tbody tr:hover td:first-child { box-shadow: none !important; }
-
-/* Kartu statistik: glow lembut berwarna kartu yang berpindah antar kartu */
-.lq-card {
-    border-radius: 26px;
-    background: rgba(var(--rgb), .62);
-    filter: blur(11px);
-    animation: lqMorphCard 5s ease-in-out infinite;
-}
-.lq-card.lq-on { opacity: .85; }
-
-@media (prefers-reduced-motion: reduce) {
-    .lq-btn, .lq-card { animation: none; }
-}
-</style>
 <script type="text/javascript">
-/* LiquidHL — satu blob yang meluncur, melar, lalu "menetes" ke item yang di-hover.
-   Dipakai bersama oleh live_tabel.php (toolbar + baris) dan dashboard.php (kartu). */
-(function () {
-    if (window.LiquidHL) { return; }
-    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    function trans(dur, ease) {
-        return ['left', 'top', 'width', 'height'].map(function (k) { return k + ' ' + dur + 's ' + ease; }).join(',') +
-               ',opacity .3s ease,background-color .3s ease,box-shadow .3s ease';
-    }
-
-    window.LiquidHL = function (o) {
-        var box = o && o.container;
-        if (!box) { return null; }
-        if (box.__lq) { return box.__lq; }
-
-        var padX = o.padX || 0, padY = o.padY || 0;
-        var blob = document.createElement('span');
-        blob.className = 'lq-blob ' + (o.cls || '');
-        blob.setAttribute('aria-hidden', 'true');
-        box.appendChild(blob);
-
-        var cur = null, shown = false, target = null, timer = 0, hideTimer = 0;
-
-        function rectOf(el) {
-            var r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
-            return {
-                x: r.left - b.left - box.clientLeft + box.scrollLeft - padX,
-                y: r.top  - b.top  - box.clientTop  + box.scrollTop  - padY,
-                w: r.width  + padX * 2,
-                h: r.height + padY * 2
-            };
-        }
-        function setGeom(g) {
-            blob.style.left = g.x + 'px'; blob.style.top = g.y + 'px';
-            blob.style.width = g.w + 'px'; blob.style.height = g.h + 'px';
-        }
-        function snap(g) {                       // pindah tanpa animasi
-            blob.classList.add('lq-track');
-            setGeom(g);
-            void blob.offsetWidth;
-            blob.classList.remove('lq-track');
-        }
-        function doHide() {
-            clearTimeout(timer);
-            blob.classList.remove('lq-on');
-            shown = false; target = null;
-        }
-        function hide(now) {
-            clearTimeout(hideTimer); hideTimer = 0;
-            if (now) { doHide(); return; }
-            hideTimer = setTimeout(function () { hideTimer = 0; doHide(); }, 150);
-        }
-
-        function moveTo(el, instant) {
-            var t = rectOf(el);
-            if (!t.w || !t.h) { doHide(); return; }
-            clearTimeout(timer);
-            target = el;
-            blob.style.setProperty('--rgb', (o.color ? o.color(el) : '20,184,166'));
-
-            if (!shown || !cur || instant || reduce) {
-                snap(t);
-                blob.style.transition = trans(.25, 'ease-out');
-                blob.classList.add('lq-on');
-                shown = true; cur = t;
-                return;
-            }
-
-            var dx = Math.abs(t.x - cur.x), dy = Math.abs(t.y - cur.y);
-            var sameRow = dy < 8, sameCol = dx < 8;
-
-            if (o.stretch !== false && (sameRow || sameCol) && (dx + dy) > 2) {
-                // Fase 1 — melar: membentang dari posisi lama sampai tujuan
-                var u = { x: Math.min(cur.x, t.x), y: Math.min(cur.y, t.y) };
-                u.w = Math.max(cur.x + cur.w, t.x + t.w) - u.x;
-                u.h = Math.max(cur.y + cur.h, t.y + t.h) - u.y;
-                if (sameRow) { var sh = Math.min(14, t.h * .14); u.y += sh / 2; u.h -= sh; }
-                else         { var sw = Math.min(14, t.w * .14); u.x += sw / 2; u.w -= sw; }
-                var t1 = .12 + Math.min(Math.max(dx, dy), 400) / 400 * .08;
-                blob.style.transition = trans(t1, 'cubic-bezier(.2,.7,.2,1)');
-                setGeom(u);
-                // Fase 2 — menetes: ekor menyusul sambil sedikit memantul
-                timer = setTimeout(function () {
-                    blob.style.transition = trans(.42, 'cubic-bezier(.34,1.56,.64,1)');
-                    setGeom(t);
-                }, t1 * 1000);
-            } else {
-                blob.style.transition = trans(.4, 'cubic-bezier(.34,1.35,.5,1)');
-                setGeom(t);
-            }
-            cur = t;
-        }
-
-        box.addEventListener('mouseover', function (e) {
-            var el = e.target && e.target.closest ? e.target.closest(o.items) : null;
-            if (el && box.contains(el) && (!o.accept || o.accept(el))) {
-                clearTimeout(hideTimer); hideTimer = 0;
-                if (el !== target || !shown) { moveTo(el); }
-            } else if (!hideTimer) {
-                hide(false);
-            }
-        });
-        box.addEventListener('mouseleave', function () { hide(false); });
-        // Pengaman: kalau item yang sedang di-hover ikut terhapus (tabel auto-refresh),
-        // browser tidak mengirim mouseleave — sembunyikan saat kursor terdeteksi di luar kotak.
-        document.addEventListener('mouseover', function (e) {
-            if (shown && !hideTimer && !box.contains(e.target)) { hide(false); }
-        }, true);
-
-        var api = {
-            moveTo: moveTo,
-            hide: hide,
-            current: function () { return target; }
-        };
-        box.__lq = api;
-        return api;
-    };
-})();
-
-/* Pasang efek liquid: halo tombol toolbar + sorotan baris tabel */
-(function () {
-    try {
-        var wrap = document.getElementById('wrapper-tabel-bypass');
-        if (!wrap || !window.LiquidHL) { return; }
-
-        // 1) Toolbar: halo mengikuti warna tombolnya (merah = hapus/nonaktif, hijau = export/aktif)
-        var bar = wrap.querySelector('.filter-live-container');
-        var BTN = {
-            'btn-hapus-ujian': '220,38,38',
-            'btn-trigger-proyektor': '99,102,241',
-            'btn-export-nilai': '22,163,74',
-            'btn-login-on': '22,163,74',
-            'btn-login-off': '220,38,38'
-        };
-        var tb = bar ? window.LiquidHL({
-            container: bar,
-            items: '#btn-hapus-ujian, #btn-trigger-proyektor, #btn-export-nilai, #btn-login-on, #btn-login-off',
-            cls: 'lq-btn', padX: 7, padY: 7,
-            color: function (el) { return BTN[el.id] || '20,184,166'; }
-        }) : null;
-
-        // 2) Baris tabel: hijau = sedang mengerjakan, biru = selesai
-        var tbody = document.getElementById('body-tabel-live');
-        var rows = tbody ? window.LiquidHL({
-            container: wrap,
-            items: '#body-tabel-live > tr',
-            cls: 'lq-row',
-            accept: function (el) { return el.hasAttribute('data-id') && el.offsetHeight > 0; },
-            color: function (el) { return el.classList.contains('tr-mengerjakan') ? '34,197,94' : '37,99,235'; }
-        }) : null;
-        if (rows) { wrap.classList.add('lq-rows-on'); }
-
-        // Tabel di-refresh otomatis (isi <tbody> diganti / diurutkan ulang):
-        // pindahkan sorotan ke baris yang sama, atau sembunyikan kalau barisnya hilang.
-        if (rows && window.MutationObserver) {
-            new MutationObserver(function () {
-                var cur = rows.current();
-                if (!cur) { return; }
-                var id = cur.getAttribute('data-id'), el = null, list = tbody.children;
-                for (var i = 0; i < list.length; i++) {
-                    if (list[i].getAttribute('data-id') === id) { el = list[i]; break; }
-                }
-                if (el && el.offsetHeight) { rows.moveTo(el, true); } else { rows.hide(true); }
-            }).observe(tbody, { childList: true });
-        }
-
-        function hideAll() { if (rows) { rows.hide(true); } if (tb) { tb.hide(true); } }
-        document.addEventListener('change', function (e) {
-            if (e.target && (e.target.id === 'filter-kelas' || e.target.id === 'filter-mapel')) { hideAll(); }
-        });
-        window.addEventListener('resize', hideAll);
-        if (window.MutationObserver) {
-            new MutationObserver(function () {
-                if (wrap.classList.contains('mode-proyektor-aktif')) { hideAll(); }
-            }).observe(wrap, { attributes: true, attributeFilter: ['class'] });
-        }
-    } catch (err) { if (window.console) { console.error('LiquidHL (live tabel):', err); } }
-})();
-
 /* Deteksi mode malam otomatis: ikuti warna latar halaman, ikut berubah saat tombol tema ditekan */
 (function () {
     var wrap = document.getElementById('wrapper-tabel-bypass');
@@ -2086,7 +2117,7 @@ window.pesanGagal = function (xhr) {
     cek();
     var t = 0;
     function tunda() { clearTimeout(t); t = setTimeout(cek, 120); setTimeout(cek, 600); }
-    var opt = { attributes: true, attributeFilter: ['class', 'data-theme', 'data-bs-theme', 'style'] };
+    var opt = { attributes: true, attributeFilter: ['class', 'data-theme', 'data-bs-theme'] };
     if (window.MutationObserver) {
         new MutationObserver(tunda).observe(document.documentElement, opt);
         new MutationObserver(tunda).observe(document.body, opt);

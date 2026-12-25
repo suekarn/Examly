@@ -69,8 +69,10 @@
                                 <th>Kelas</th>
                                 <th>Username</th>
                                 <th>Password</th>
+                                <th class="text-center" style="width: 60px">Edit</th>
                                 <th class="text-center">Reset Login</th>
                                 <th class="text-center">Status/Aksi</th>
+                                <th class="text-center" style="width: 70px">Hapus</th>
                             </tr>
                             </thead>
                             <tbody id="table-body">
@@ -97,11 +99,52 @@
 <input type="hidden" id="pager-limit" name="limit" value="10">
 <?= form_close() ?>
 
+<!-- Modal Edit Siswa -->
+<div class="modal fade" id="modal-edit-siswa" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Edit Data Siswa</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="edit-id">
+                <div class="form-group">
+                    <label for="edit-nis">NIS</label>
+                    <input type="text" class="form-control" id="edit-nis" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="edit-nama">Nama</label>
+                    <input type="text" class="form-control" id="edit-nama" autocomplete="off">
+                </div>
+                <div class="form-group">
+                    <label for="edit-kelas">Kelas</label>
+                    <select class="form-control" id="edit-kelas"></select>
+                </div>
+                <div class="form-group">
+                    <label for="edit-username">Username</label>
+                    <input type="text" class="form-control" id="edit-username" autocomplete="off">
+                </div>
+                <div class="form-group mb-0">
+                    <label for="edit-password">Password</label>
+                    <input type="text" class="form-control" id="edit-password" autocomplete="off" placeholder="Kosongkan jika tidak diubah">
+                </div>
+                <div class="text-danger small mt-2 d-none" id="edit-error"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-default" data-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-primary" id="btn-simpan-siswa">Simpan</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <script src="<?=base_url()?>/assets/app/js/jquery.twbsPagination.js" type="text/javascript"></script>
 <script type="text/javascript">
     let currentPage = 1;
     let perPage = 10;
     let $pagination, defaultOpts, query;
+    const kelasList = <?= json_encode(isset($kelas_list) ? $kelas_list : []) ?>;
 
     $(document).ready(function() {
         ajaxcsrf();
@@ -140,12 +183,130 @@
             loadSiswa();
         });
 
+        // Handler klik tombol Edit Siswa (buka modal)
+        $("#users").on("click", ".btn-edit-siswa", function () {
+            const b = $(this);
+            $('#edit-id').val(b.data('id'));
+            $('#edit-nis').val(b.attr('data-nis'));
+            $('#edit-nama').val(b.attr('data-nama'));
+            $('#edit-username').val(b.attr('data-username'));
+            $('#edit-password').val('');
+            $('#edit-error').addClass('d-none').text('');
+
+            let opt = '<option value="">- Pilih kelas -</option>';
+            kelasList.forEach(function (k) {
+                opt += '<option value="' + k.id_kelas + '">' + escapeHtml(k.nama_kelas) + '</option>';
+            });
+            $('#edit-kelas').html(opt).val(String(b.data('kelas') || ''));
+            $('#modal-edit-siswa').modal('show');
+        });
+
+        // Simpan perubahan siswa
+        $('#btn-simpan-siswa').on('click', function () {
+            const btn = $(this);
+            const nis = $('#edit-nis').val().trim();
+            const nama = $('#edit-nama').val().trim();
+            const username = $('#edit-username').val().trim();
+            if (!nis || !nama || !username) {
+                $('#edit-error').removeClass('d-none').text('NIS, Nama, dan Username wajib diisi.');
+                return;
+            }
+            btn.prop('disabled', true);
+            $.ajax({
+                url: base_url + 'usersiswa/update_siswa',
+                type: 'POST',
+                dataType: 'json',
+                data: {
+                    id_siswa: $('#edit-id').val(),
+                    nis: nis,
+                    nama: nama,
+                    username: username,
+                    id_kelas: $('#edit-kelas').val(),
+                    password: $('#edit-password').val()
+                },
+                success: function (res) {
+                    btn.prop('disabled', false);
+                    if (res.status) {
+                        $('#modal-edit-siswa').modal('hide');
+                        swal.fire({title: 'Sukses', text: res.msg, icon: 'success'});
+                        loadSiswa();
+                    } else {
+                        $('#edit-error').removeClass('d-none').text(res.msg);
+                    }
+                },
+                error: function (xhr) {
+                    btn.prop('disabled', false);
+                    console.log(xhr.responseText);
+                    $('#edit-error').removeClass('d-none').text('Terjadi kesalahan sistem.');
+                }
+            });
+        });
+
+        // Handler klik tombol Edit Password (Menampilkan password lama untuk diedit)
+        $("#users").on("click", ".btn-edit-password", function() {
+            let id = $(this).data("id");
+            let username = $(this).data("username");
+            let nama = $(this).data("nama");
+            
+            // Membaca text di kolom ke-6 (Password) pada baris yang diklik
+            let currentPassword = $(this).closest('tr').find('td:eq(5)').text().trim();
+
+            swal.fire({
+                title: 'Ganti Password',
+                html: `Ubah password untuk siswa:<br><b>${nama} (${username})</b>`,
+                input: 'text',
+                inputValue: currentPassword, // Memasukkan password lama ke kotak input
+                inputPlaceholder: 'Ketik password baru...',
+                showCancelButton: true,
+                confirmButtonColor: "#3085d6",
+                cancelButtonColor: "#d33",
+                confirmButtonText: 'Simpan',
+                cancelButtonText: 'Batal',
+                showLoaderOnConfirm: true,
+                preConfirm: (newPassword) => {
+                    if (!newPassword || newPassword.trim() === "") {
+                        Swal.showValidationMessage('Password tidak boleh kosong!');
+                        return false;
+                    }
+                    return $.ajax({
+                        url: base_url + "usersiswa/change_password",
+                        type: "POST",
+                        data: {
+                            id_siswa: id,
+                            username: username,
+                            password: newPassword
+                        },
+                        dataType: "json"
+                    }).then(response => {
+                        if (!response.status) {
+                            throw new Error(response.msg || 'Gagal mengubah password');
+                        }
+                        return response;
+                    }).catch(error => {
+                        Swal.showValidationMessage(`Request gagal: ${error.message || 'Terjadi kesalahan sistem'}`);
+                    });
+                },
+                allowOutsideClick: () => !Swal.isLoading()
+            }).then((result) => {
+                if (result.value) {
+                    swal.fire({
+                        title: "Sukses",
+                        text: result.value.msg || "Password berhasil diubah",
+                        icon: "success"
+                    });
+                    loadSiswa(); // Muat ulang tabel agar password baru langsung tampil
+                }
+            });
+        });
+
         $("#users").on("click", ".btn-aktif", function() {
             let id = $(this).data("id");
             $('#loading').removeClass('d-none');
             $.ajax({
                 url: base_url + "usersiswa/activate/" + id,
                 type: "GET",
+                dataType: "json",
+                cache: false,
                 success: function (response) {
                     console.log("pass", response.pass);
                     $('#loading').addClass('d-none');
@@ -182,8 +343,10 @@
             let nama = $(this).data("nama").replace("'", "");
             $('#loading').removeClass('d-none');
             $.ajax({
-                url: base_url + "usersiswa/deactivate/" + username +"/"+nama,
+                url: base_url + "usersiswa/deactivate/" + encodeURIComponent(username) +"/"+encodeURIComponent(nama),
                 type: "GET",
+                dataType: "json",
+                cache: false,
                 success: function (response) {
                     $('#loading').addClass('d-none');
                     if (response.msg) {
@@ -211,6 +374,55 @@
                         icon: "error"
                     });
                 }
+            });
+        });
+
+        $("#users").on("click", ".btn-hapus", function() {
+            let id = $(this).data("id");
+            let nama = $(this).data("nama");
+
+            swal.fire({
+                title: "Hapus siswa?",
+                html: "Siswa <b>" + nama + "</b> akan dihapus permanen beserta akun loginnya.<br>Tindakan ini tidak dapat dibatalkan.",
+                icon: "warning",
+                showCancelButton: true,
+                confirmButtonColor: "#d33",
+                cancelButtonColor: "#3085d6",
+                confirmButtonText: "Ya, hapus",
+                cancelButtonText: "Batal"
+            }).then(result => {
+                if (!(result.value || result.isConfirmed)) return;
+
+                $('#loading').removeClass('d-none');
+                $.ajax({
+                    url: base_url + "usersiswa/hapus",
+                    type: "POST",
+                    data: {id_siswa: id},
+                    dataType: "json",
+                    cache: false,
+                    success: function (response) {
+                        $('#loading').addClass('d-none');
+                        if (response.status) {
+                            // Jika yang dihapus data terakhir di halaman, mundur satu halaman
+                            if ($('#table-body tr').length === 1 && currentPage > 1) {
+                                currentPage--;
+                            }
+                            swal.fire({title: "Sukses", text: response.msg, icon: "success"});
+                            loadSiswa();
+                        } else {
+                            swal.fire({title: "Gagal", text: response.msg, icon: "error"});
+                        }
+                    },
+                    error: function (xhr, status, error) {
+                        $('#loading').addClass('d-none');
+                        console.log(xhr);
+                        swal.fire({
+                            title: "Gagal",
+                            html: xhr.responseText || error || "Terjadi kesalahan",
+                            icon: "error"
+                        });
+                    }
+                });
             });
         });
 
@@ -276,12 +488,18 @@
                         allowOutsideClick: false,
                         onOpen: () => {
                             swal.showLoading();
+                        },
+                        didOpen: () => {
+                            swal.showLoading();
                         }
                     });
 
                     $.ajax({
                         url: uri,
                         type: "GET",
+                        dataType: "json",
+                        cache: false,
+                        timeout: 0,
                         success: function (response) {
                             $('#loading').addClass('d-none');
                             console.log("result", response);
@@ -294,12 +512,13 @@
                             });
                         },
                         error: function(xhr, status, error) {
+                            $('#loading').addClass('d-none');
                             console.log(xhr);
                             Swal.fire({
                                 title: "Gagal",
-                                html: xhr.responseText,
+                                html: xhr.responseText || error || "Terjadi kesalahan",
                                 icon: "error"
-                            });
+                            }).then(() => { loadSiswa(); });
                         }
                     });
                 }
@@ -360,13 +579,18 @@
             <td class="align-middle">${siswa.nis}</td>
             <td>
                 <div class="media d-flex h-100">
-                    <img class="avatar img-circle justify-content-center align-self-center" src="${base_url+siswa.foto}" width="30" height="30" alt="User Image">
+                    <img class="avatar img-circle justify-content-center align-self-center" src="${siswa.foto ? base_url + siswa.foto : base_url + 'assets/img/' + defaultAvatar(siswa.jenis_kelamin)}" data-default="${defaultAvatar(siswa.jenis_kelamin)}" loading="lazy" width="30" height="30" alt="User Image">
                         <div class="media-body ml-2 justify-content-center align-self-center">${siswa.nama}</div>
                 </div>
             </td>
             <td class="align-middle">${kls}</td>
             <td class="align-middle">${siswa.username}</td>
             <td class="align-middle">${siswa.password}</td>
+            <td class="text-center align-middle text-nowrap">
+                <button type="button" class="btn btn-primary btn-xs btn-edit-siswa" data-id="${siswa.id_siswa}" data-nis="${escapeHtml(siswa.nis)}" data-nama="${escapeHtml(siswa.nama)}" data-username="${escapeHtml(siswa.username)}" data-kelas="${siswa.id_kelas != null ? siswa.id_kelas : ''}" data-toggle="tooltip" title="Edit Data Siswa">
+                    <i class="fa fa-edit text-xs mr-1 ml-1"></i>
+                </button>
+            </td>
             <td class="text-center align-middle">
                 <button type="button" class="btn btn-default btn-xs btn-reset" ${siswa.reset == '0' ? 'disabled' : ''} data-username="${siswa.username}" data-nama="${siswa.nama}" data-toggle="tooltip" title="Reset Login"> <i class="fa fa-sync text-xs mr-1 ml-1"></i></button>
             </td>
@@ -376,22 +600,51 @@
                 } else {
                     html += `<span class="badge badge-success">Aktif</span><br><button type="button" class="btn btn-nonaktif btn-danger btn-xs" data-username="${siswa.username}" data-nama="${siswa.nama}" data-toggle="tooltip" title="Nonaktifkan"> <i class="fa fa-ban text-xs mr-1 ml-1"></i></button>`;
                 }
-            html +=`</td></tr>`;
+            html += `</td>
+            <td class="text-center align-middle">
+                <button type="button" class="btn btn-danger btn-xs btn-hapus" data-id="${siswa.id_siswa}" data-nama="${escapeHtml(siswa.nama)}" data-toggle="tooltip" title="Hapus Siswa">
+                    <i class="fa fa-trash text-xs mr-1 ml-1"></i>
+                </button>
+            </td></tr>`;
             });
         } else {
-            html += '<tr><td colspan="7" class="text-center align-middle">Tidak ada data siswa</td><tr>';
+            html += '<tr><td colspan="10" class="text-center align-middle">Tidak ada data siswa</td><tr>';
         }
 
         $('#table-body').html(html);
-        $(`.avatar`).each(function () {
-            $(this).on("error", function () {
-                var src = $(this).attr('src').replace('profiles', 'foto_siswa');
-                $(this).attr("src", src);
-                $(this).on("error", function () {
-                    $(this).attr("src", base_url + 'assets/img/siswa.png');
-                });
-            });
+        // Fallback bila foto gagal dimuat: coba folder alternatif sekali, lalu avatar default.
+        $('.avatar').each(function () {
+            const img = this;
+            const def = base_url + 'assets/img/' + $(img).data('default');
+            let tried = false;
+            img.onerror = function () {
+                const src = img.getAttribute('src') || '';
+                if (!tried && src.indexOf('profiles') !== -1) {
+                    tried = true;
+                    img.src = src.replace('profiles', 'foto_siswa');
+                } else {
+                    img.onerror = null;
+                    img.src = def;
+                }
+            };
         });
+    }
+
+    // Avatar bawaan sesuai jenis kelamin (dipakai bila siswa belum punya foto)
+    function defaultAvatar(jk) {
+        const k = String(jk == null ? '' : jk).trim().toUpperCase();
+        if (k.charAt(0) === 'L') return 'siswa-l.png';   // laki-laki
+        if (k.charAt(0) === 'P') return 'siswa-p.png';   // perempuan
+        return 'siswa.png';                              // tidak diketahui
+    }
+
+    function escapeHtml(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     function applySearch() {
@@ -399,6 +652,4 @@
         currentPage = 1;
         loadSiswa();
     }
-
-
 </script>

@@ -69,18 +69,29 @@ class Updater extends CI_Controller {
 
     // GET /updater/status -> dipakai banner notifikasi (memakai cache, ringan, tidak pernah error ke pengguna)
     public function status() {
+        // HEMAT CPU: endpoint ini hanya membaca, jadi lepas kunci sesi (tidak menahan halaman lain),
+        // dan hasilnya (termasuk kegagalan saat internet mati) disimpan 10 menit supaya tidak
+        // memanggil library updater / GitHub di setiap halaman.
+        if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) { session_write_close(); }
+        $cf = APPPATH . 'cache/updater_status.json';
+        if (is_file($cf) && (time() - (int) @filemtime($cf)) < 600) {
+            $tersimpan = json_decode((string) @file_get_contents($cf), TRUE);
+            if (is_array($tersimpan)) { $this->json($tersimpan); return; }
+        }
         try {
             $i = $this->app_updater->check(FALSE);
-            $this->json(array(
+            $hasil = array(
                 'ok'        => TRUE,
                 'available' => (bool) $i['available'],
                 'current'   => $i['current'],
                 'latest'    => $i['latest'],
                 'changelog' => $i['changelog'],
-            ));
+            );
         } catch (Exception $e) {
-            $this->json(array('ok' => FALSE));
+            $hasil = array('ok' => FALSE);
         }
+        @file_put_contents($cf, json_encode($hasil), LOCK_EX);
+        $this->json($hasil);
     }
 
     // GET /updater/progress -> status proses update yang sedang berjalan (dibaca tiap detik oleh halaman updater)
@@ -91,6 +102,11 @@ class Updater extends CI_Controller {
 
     // GET /updater/notice -> JavaScript banner "Pembaruan tersedia". Dipasang di template admin.
     public function notice() {
+        // HEMAT CPU: tanpa ini browser meminta skrip ini (satu permintaan PHP penuh) di SETIAP halaman.
+        if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) { session_write_close(); }
+        $this->output->set_header('Cache-Control: private, max-age=3600');
+        $this->output->set_header('Pragma: cache');
+        $this->output->set_header('Expires: ' . gmdate('D, d M Y H:i:s', time() + 3600) . ' GMT');
         $js = <<<'JS'
 (function () {
   var STATUS = __STATUS__, PAGE = __PAGE__;
@@ -117,11 +133,23 @@ class Updater extends CI_Controller {
     row.appendChild(go); row.appendChild(later); box.appendChild(row);
     document.body.appendChild(box);
   }
+  // Hasil pengecekan disimpan di browser 1 jam: tidak perlu menanyakan server di setiap halaman.
+  var TTL = 3600 * 1000;
+  function saved() {
+    try { var c = JSON.parse(localStorage.getItem('upd_status') || 'null'); if (c && c.t && (Date.now() - c.t) < TTL) return c; } catch (e) {}
+    return null;
+  }
+  function save(j) { try { localStorage.setItem('upd_status', JSON.stringify({ t: Date.now(), j: j })); } catch (e) {} }
+  function tampil(j) { if (j && j.ok && j.available && dismissed() !== j.latest) show(j); }
   function run() {
+    // Di halaman updater sendiri: buang simpanan supaya sesudah update banner tidak muncul lagi dengan data lama.
+    if (location.pathname.indexOf('/updater') !== -1) { try { localStorage.removeItem('upd_status'); } catch (e) {} return; }
+    var c = saved();
+    if (c) { tampil(c.j); return; }
     fetch(STATUS, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (j && j.ok && j.available && dismissed() !== j.latest) show(j); })
-      .catch(function () {});
+      .then(function (j) { save(j); tampil(j); })
+      .catch(function () { save({ ok: false }); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 })();
@@ -142,6 +170,7 @@ JS;
         session_write_close(); // lepas kunci sesi agar endpoint progress bisa dibaca selama update berjalan
         try {
             $this->json(array_merge(array('ok' => TRUE), $this->app_updater->run()));
+            @unlink(APPPATH . 'cache/updater_status.json');
         } catch (Exception $e) {
             $this->json(array('ok' => FALSE, 'error' => $e->getMessage(), 'steps' => $this->app_updater->steps()));
         } catch (Throwable $e) {

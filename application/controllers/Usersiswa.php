@@ -64,12 +64,24 @@ class Usersiswa extends CI_Controller {
         $page = $this->input->post('page', true);
         $limit = $this->input->post('limit', true);
         $search = $this->input->post('search', true);
+        $id_kelas = $this->input->post('id_kelas', true);
         $offset = ($page - 1) * $limit;
         
         $tp = $this->dashboard->getTahunActive();
         $smt = $this->dashboard->getSemesterActive();
-        $count_siswa = $this->users->getUserSiswaTotalPage($search);
-        $lists = $this->users->getUserSiswaPage($tp->id_tp, $smt->id_smt, $offset, $limit, $search);
+        $count_siswa = $this->users->getUserSiswaTotalPage($search, $tp->id_tp, $smt->id_smt, $id_kelas);
+        $lists = $this->users->getUserSiswaPage($tp->id_tp, $smt->id_smt, $offset, $limit, $search, null, null, $id_kelas);
+        
+        // Pastikan file foto benar-benar ada. Jika tidak, kosongkan supaya browser
+        // tidak melakukan request sia-sia (yang bisa di-redirect ke dashboard).
+        foreach ($lists as &$row) {
+            if (is_object($row)) {
+                $row->foto = $this->_valid_foto($row->foto ?? '');
+            } else {
+                $row['foto'] = $this->_valid_foto($row['foto'] ?? '');
+            }
+        }
+        unset($row);
         
         $data = [
             "lists" => $lists, 
@@ -80,6 +92,23 @@ class Usersiswa extends CI_Controller {
         ];
         $this->output_json($data);
     } 
+
+    // Cek path foto. Kembalikan path yang valid (cek juga folder alternatif), atau '' bila tidak ada.
+    private function _valid_foto($foto) {
+        $foto = trim((string)$foto);
+        if ($foto === '') {
+            return '';
+        }
+        $foto = ltrim($foto, '/');
+        if (is_file(FCPATH . $foto)) {
+            return $foto;
+        }
+        $alt = str_replace('profiles', 'foto_siswa', $foto);
+        if ($alt !== $foto && is_file(FCPATH . $alt)) {
+            return $alt;
+        }
+        return '';
+    }
 
     public function change_password() {
         if ($this->input->is_ajax_request()) {

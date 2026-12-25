@@ -29,12 +29,14 @@ $kpCss = <<<'CSS'
 .kp-data tr:first-child td{padding-bottom:1px;border-bottom:1px solid #d8c38d}
 .kp-data tr:nth-child(2) td{padding-top:2px}
 .kp-data tr:first-child td:nth-child(3) b{font-family:Georgia,"Times New Roman",serif;font-size:9.2pt;line-height:1.12;color:#0f2247}
-.kp-data tr:nth-child(n+4) td:nth-child(3) b{display:inline-block;padding:0 5px;background:#eef2fa;border:0;border-left:2px solid #b8913f;border-radius:2px;font-family:Consolas,"Courier New",monospace;font-size:8pt;line-height:1.2;letter-spacing:.4px;color:#0f2247}
-.kp-ttd{align-self:flex-end;width:44mm;text-align:center;font-size:6.8pt;line-height:1.12;color:#14213d;background-repeat:no-repeat;background-position:center;background-size:auto 30px}
-.kp-ttd .sp{display:block;height:13px}
+.kp-data tr:nth-child(n+2) td:nth-child(3) b{display:inline-block;padding:0 5px;background:#eef2fa;border:0;border-left:2px solid #b8913f;border-radius:2px;font-family:Consolas,"Courier New",monospace;font-size:8pt;line-height:1.2;letter-spacing:.4px;color:#0f2247}
+.kp-ttd{align-self:flex-end;width:44mm;text-align:center;font-size:6.8pt;line-height:1.12;color:#14213d;background-repeat:no-repeat;background-position:center;background-size:auto 38px}
+.kp-ttd .sp{display:block;height:40px}
+.kp-bottom{display:flex;align-items:flex-end;justify-content:flex-end;gap:2mm}
+.kp-qrbox{flex:none;width:17mm;margin-bottom:4px}
+.kp-qr{width:17mm;height:17mm;line-height:0;background:#fff;border:1px solid #16315f;outline:1px solid #b8913f;outline-offset:1.5px;border-radius:2px;overflow:hidden}
+.kp-qr svg{display:block;width:100%;height:100%}
 .kp-ttd .nm{display:inline-block;padding:0 2px;font-weight:700;color:#0f2247;line-height:1.1;border-bottom:1px solid #16315f}
-.kp-foot{position:relative;z-index:1;flex:none;background:#16315f !important;color:#ecd9a2;text-align:center;font-size:5.8pt;letter-spacing:.5px;padding:2px 0;border-top:1px solid #b8913f}
-.kp-foot::before,.kp-foot::after{content:"\25C6";font-size:4pt;color:#b8913f;margin:0 6px;vertical-align:middle}
 CSS;
 ?>
 <style><?= $kpCss ?></style>
@@ -460,22 +462,22 @@ CSS;
                                         <div class="kp-main">
                                             <table class="kp-data">
                                                 <tr><td>Nama</td><td>:</td><td><b>Nama Siswa</b></td></tr>
-                                                <tr><td>Kelas</td><td>:</td><td>IXA</td></tr>
-                                                <tr><td>Jenis Kelamin</td><td>:</td><td>Laki-laki</td></tr>
                                                 <tr><td>Username</td><td>:</td><td><b>umbk001</b></td></tr>
                                                 <tr><td>Password</td><td>:</td><td><b>umbk001</b></td></tr>
                                             </table>
-                                            <div id="prev-tandatangan" class="kp-ttd"
-                                                 style="<?= !empty($setting->tanda_tangan) ? 'background-image:url(' . base_url() . $setting->tanda_tangan . ')' : '' ?>">
-                                                <span id="prev-kota"><?= (!empty(trim($setting->kota)) && trim($setting->kota) !== '-') ? $setting->kota . ', ' : '' ?></span><span id="prev-tanggal"><?= isset($kartu->tanggal) ? $kartu->tanggal : '' ?></span><br>
-                                                Kepala <?= $setting->satuan_pendidikan == '2' ? 'Madrasah' : 'Sekolah' ?>
-                                                <span class="sp"></span>
-                                                <span id="prev-kepsek" class="nm"><?= $setting->kepsek ?></span><br>
-                                                <span id="prev-nip">NIP: <?= !empty($setting->nip) ? $setting->nip : '-' ?></span>
+                                            <div class="kp-bottom">
+                                                <div class="kp-qrbox"><div class="kp-qr" id="prev-qr"></div></div>
+                                                <div id="prev-tandatangan" class="kp-ttd"
+                                                     style="<?= !empty($setting->tanda_tangan) ? 'background-image:url(' . base_url() . $setting->tanda_tangan . ')' : '' ?>">
+                                                    <span id="prev-kota"><?= (!empty(trim($setting->kota)) && trim($setting->kota) !== '-') ? $setting->kota . ', ' : '' ?></span><span id="prev-tanggal"><?= isset($kartu->tanggal) ? $kartu->tanggal : '' ?></span><br>
+                                                    Kepala <?= $setting->satuan_pendidikan == '2' ? 'Madrasah' : 'Sekolah' ?>
+                                                    <span class="sp"></span>
+                                                    <span id="prev-kepsek" class="nm"><?= $setting->kepsek ?></span><br>
+                                                    <span id="prev-nip">NIP: <?= !empty($setting->nip) ? $setting->nip : '-' ?></span>
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
-                                    <div class="kp-foot">Kartu ini wajib dibawa selama ujian berlangsung</div>
                                 </div>
                             </div>
                             <p class="kp-stage-note">Perubahan di form langsung tampil di kartu ini.</p>
@@ -555,6 +557,319 @@ CSS;
     var nipKepsek = nip !== '' ? nip : '-';
     console.log('nip', nipKepsek)
 
+    // ===== QR code generator mini (tanpa library, tanpa internet) =====
+    // Byte mode, koreksi level M, versi 1-10 (cukup untuk URL hingga +-210 karakter).
+    var kpQR = (function () {
+        var EXP = [], LOG = [];
+        (function () {
+            var x = 1;
+            for (var i = 0; i < 255; i++) {
+                EXP[i] = x;
+                LOG[x] = i;
+                x <<= 1;
+                if (x & 256) x ^= 0x11d;
+            }
+            for (var j = 255; j < 512; j++) EXP[j] = EXP[j - 255];
+        })();
+
+        function gmul(a, b) {
+            return (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+        }
+
+        function rsGen(n) {
+            var g = [1];
+            for (var i = 0; i < n; i++) {
+                var next = new Array(g.length + 1).fill(0);
+                for (var j = 0; j < g.length; j++) {
+                    next[j] ^= g[j];
+                    next[j + 1] ^= gmul(g[j], EXP[i]);
+                }
+                g = next;
+            }
+            return g;
+        }
+
+        function rsEc(data, n) {
+            var gen = rsGen(n);
+            var res = new Array(n).fill(0);
+            for (var i = 0; i < data.length; i++) {
+                var f = data[i] ^ res[0];
+                res.shift();
+                res.push(0);
+                for (var j = 0; j < n; j++) res[j] ^= gmul(gen[j + 1], f);
+            }
+            return res;
+        }
+
+        // [ec per blok, blok grup1, data cw grup1, blok grup2, data cw grup2] level M
+        var BLK = [null,
+            [10, 1, 16, 0, 0], [16, 1, 28, 0, 0], [26, 1, 44, 0, 0], [18, 2, 32, 0, 0], [24, 2, 43, 0, 0],
+            [16, 4, 27, 0, 0], [18, 4, 31, 0, 0], [22, 2, 38, 2, 39], [22, 3, 36, 2, 37], [26, 4, 43, 1, 44]];
+        var ALIGN = [null, [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34], [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50]];
+
+        function dataCap(v) {
+            var b = BLK[v];
+            return b[1] * b[2] + b[3] * b[4];
+        }
+
+        function utf8(str) {
+            var s = unescape(encodeURIComponent(str)), out = [];
+            for (var i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+            return out;
+        }
+
+        function bch(d, g) {
+            var gl = g.toString(2).length;
+            while (d.toString(2).length >= gl) d ^= g << (d.toString(2).length - gl);
+            return d;
+        }
+
+        var MASKS = [
+            function (r, c) { return (r + c) % 2 === 0; },
+            function (r, c) { return r % 2 === 0; },
+            function (r, c) { return c % 3 === 0; },
+            function (r, c) { return (r + c) % 3 === 0; },
+            function (r, c) { return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0; },
+            function (r, c) { return (r * c) % 2 + (r * c) % 3 === 0; },
+            function (r, c) { return ((r * c) % 2 + (r * c) % 3) % 2 === 0; },
+            function (r, c) { return ((r * c) % 3 + (r + c) % 2) % 2 === 0; }
+        ];
+
+        function penalty(m, n) {
+            var p = 0, r, c, k, run, dark = 0;
+            for (r = 0; r < n; r++) {
+                for (c = 0; c < n; c++) if (m[r][c]) dark++;
+            }
+            for (var dir = 0; dir < 2; dir++) {
+                for (r = 0; r < n; r++) {
+                    run = 1;
+                    for (c = 1; c < n; c++) {
+                        var a = dir ? m[c][r] : m[r][c], b = dir ? m[c - 1][r] : m[r][c - 1];
+                        if (a === b) {
+                            run++;
+                            if (run === 5) p += 3; else if (run > 5) p++;
+                        } else run = 1;
+                    }
+                }
+            }
+            for (r = 0; r < n - 1; r++) {
+                for (c = 0; c < n - 1; c++) {
+                    if (m[r][c] === m[r][c + 1] && m[r][c] === m[r + 1][c] && m[r][c] === m[r + 1][c + 1]) p += 3;
+                }
+            }
+            var pat = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0], pat2 = pat.slice().reverse();
+            for (var d2 = 0; d2 < 2; d2++) {
+                for (r = 0; r < n; r++) {
+                    for (c = 0; c <= n - 11; c++) {
+                        var ok1 = true, ok2 = true;
+                        for (k = 0; k < 11; k++) {
+                            var v = (d2 ? m[c + k][r] : m[r][c + k]) ? 1 : 0;
+                            if (v !== pat[k]) ok1 = false;
+                            if (v !== pat2[k]) ok2 = false;
+                        }
+                        if (ok1) p += 40;
+                        if (ok2) p += 40;
+                    }
+                }
+            }
+            p += Math.floor(Math.abs(dark * 100 / (n * n) - 50) / 5) * 10;
+            return p;
+        }
+
+        // Kembalikan matriks boolean (true = modul gelap)
+        function encode(text) {
+            var bytes = utf8(text), v, i, j;
+            for (v = 1; v <= 10; v++) {
+                if (4 + (v < 10 ? 8 : 16) + 8 * bytes.length <= dataCap(v) * 8) break;
+            }
+            if (v > 10) throw new Error('Teks QR terlalu panjang');
+
+            // --- bit stream ---
+            var bits = [];
+            var put = function (val, len) {
+                for (var q = len - 1; q >= 0; q--) bits.push((val >>> q) & 1);
+            };
+            put(4, 4);
+            put(bytes.length, v < 10 ? 8 : 16);
+            for (i = 0; i < bytes.length; i++) put(bytes[i], 8);
+            var cap = dataCap(v) * 8;
+            for (i = 0; i < 4 && bits.length < cap; i++) bits.push(0);
+            while (bits.length % 8) bits.push(0);
+            var cw = [];
+            for (i = 0; i < bits.length; i += 8) {
+                var by = 0;
+                for (j = 0; j < 8; j++) by = (by << 1) | bits[i + j];
+                cw.push(by);
+            }
+            for (var pad = 0; cw.length < dataCap(v); pad++) cw.push(pad % 2 ? 0x11 : 0xEC);
+
+            // --- blok + koreksi ---
+            var b = BLK[v], blocks = [], ecs = [], pos = 0;
+            for (i = 0; i < b[1] + b[3]; i++) {
+                var len = i < b[1] ? b[2] : b[4];
+                var blk = cw.slice(pos, pos + len);
+                pos += len;
+                blocks.push(blk);
+                ecs.push(rsEc(blk, b[0]));
+            }
+            var final = [], maxLen = Math.max(b[2], b[4]);
+            for (i = 0; i < maxLen; i++) {
+                for (j = 0; j < blocks.length; j++) if (i < blocks[j].length) final.push(blocks[j][i]);
+            }
+            for (i = 0; i < b[0]; i++) {
+                for (j = 0; j < ecs.length; j++) final.push(ecs[j][i]);
+            }
+
+            // --- pola fungsi ---
+            var n = 17 + 4 * v, base = [], fn = [], r, c;
+            for (r = 0; r < n; r++) {
+                base.push(new Array(n).fill(false));
+                fn.push(new Array(n).fill(false));
+            }
+            var setF = function (rr, cc, dark) {
+                if (rr < 0 || cc < 0 || rr >= n || cc >= n) return;
+                base[rr][cc] = dark;
+                fn[rr][cc] = true;
+            };
+            var finder = function (r0, c0) {
+                for (var dr = -1; dr <= 7; dr++) {
+                    for (var dc = -1; dc <= 7; dc++) {
+                        var dk = (dr >= 0 && dr <= 6 && (dc === 0 || dc === 6)) ||
+                            (dc >= 0 && dc <= 6 && (dr === 0 || dr === 6)) ||
+                            (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
+                        setF(r0 + dr, c0 + dc, dk);
+                    }
+                }
+            };
+            finder(0, 0);
+            finder(0, n - 7);
+            finder(n - 7, 0);
+            for (i = 8; i < n - 8; i++) {
+                setF(6, i, i % 2 === 0);
+                setF(i, 6, i % 2 === 0);
+            }
+            var al = ALIGN[v];
+            for (i = 0; i < al.length; i++) {
+                for (j = 0; j < al.length; j++) {
+                    var last = al.length - 1;
+                    if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) continue;
+                    for (var dr = -2; dr <= 2; dr++) {
+                        for (var dc = -2; dc <= 2; dc++) {
+                            setF(al[i] + dr, al[j] + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+                        }
+                    }
+                }
+            }
+            // area format (dicadangkan, diisi per mask)
+            for (i = 0; i < 9; i++) {
+                if (!fn[8][i]) fn[8][i] = true;
+                if (!fn[i][8]) fn[i][8] = true;
+            }
+            for (i = 0; i < 8; i++) {
+                fn[8][n - 1 - i] = true;
+                fn[n - 1 - i][8] = true;
+            }
+            setF(n - 8, 8, true); // modul gelap tetap
+            // info versi
+            if (v >= 7) {
+                var vbits = (v << 12) | bch(v << 12, 0x1F25);
+                for (i = 0; i < 18; i++) {
+                    var mv = ((vbits >> i) & 1) === 1;
+                    setF(Math.floor(i / 3), i % 3 + n - 11, mv);
+                    setF(i % 3 + n - 11, Math.floor(i / 3), mv);
+                }
+            }
+
+            // --- tempatkan data + pilih mask terbaik ---
+            var best = null, bestP = Infinity;
+            for (var mk = 0; mk < 8; mk++) {
+                var m = base.map(function (row) { return row.slice(); });
+                var inc = -1, row = n - 1, bitIdx = 7, byteIdx = 0;
+                for (var col = n - 1; col > 0; col -= 2) {
+                    if (col === 6) col--;
+                    while (true) {
+                        for (var cc = 0; cc < 2; cc++) {
+                            var x = col - cc;
+                            if (!fn[row][x]) {
+                                var dk = false;
+                                if (byteIdx < final.length) dk = ((final[byteIdx] >>> bitIdx) & 1) === 1;
+                                if (MASKS[mk](row, x)) dk = !dk;
+                                m[row][x] = dk;
+                                bitIdx--;
+                                if (bitIdx === -1) {
+                                    byteIdx++;
+                                    bitIdx = 7;
+                                }
+                            }
+                        }
+                        row += inc;
+                        if (row < 0 || row >= n) {
+                            row -= inc;
+                            inc = -inc;
+                            break;
+                        }
+                    }
+                }
+                // info format (level M = 00)
+                var data = (0 << 3) | mk;
+                var fbits = ((data << 10) | bch(data << 10, 0x537)) ^ 0x5412;
+                for (i = 0; i < 15; i++) {
+                    var fm = ((fbits >> i) & 1) === 1;
+                    if (i < 6) m[i][8] = fm; else if (i < 8) m[i + 1][8] = fm; else m[n - 15 + i][8] = fm;
+                    if (i < 8) m[8][n - i - 1] = fm; else if (i < 9) m[8][15 - i] = fm; else m[8][15 - i - 1] = fm;
+                }
+                m[n - 8][8] = true;
+                var pen = penalty(m, n);
+                if (pen < bestP) {
+                    bestP = pen;
+                    best = m;
+                }
+            }
+            return best;
+        }
+
+        // SVG string (quiet zone 2 modul, latar putih)
+        function svg(text, quiet) {
+            var m = encode(text), n = m.length, q = quiet === undefined ? 2 : quiet, d = '';
+            for (var r = 0; r < n; r++) {
+                var c = 0;
+                while (c < n) {
+                    if (m[r][c]) {
+                        var s = c;
+                        while (c < n && m[r][c]) c++;
+                        d += 'M' + (s + q) + ' ' + (r + q) + 'h' + (c - s) + 'v1h-' + (c - s) + 'z';
+                    } else c++;
+                }
+            }
+            var t = n + 2 * q;
+            return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + t + ' ' + t + '" shape-rendering="crispEdges">' +
+                '<rect width="' + t + '" height="' + t + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+        }
+
+        return {encode: encode, svg: svg};
+    })();
+
+    // Alamat login = host yang sedang dibuka sekarang + folder aplikasi.
+    // Dihitung tiap kali kartu dibuat, jadi otomatis ikut berubah kalau IP server berganti.
+    function kpLoginUrl() {
+        var path = '/';
+        try {
+            path = new URL(base_url, window.location.href).pathname;
+        } catch (e) {
+        }
+        if (path.charAt(path.length - 1) !== '/') path += '/';
+        return window.location.origin + path;
+    }
+
+    function kpQrHtml() {
+        try {
+            return '<div class="kp-qrbox"><div class="kp-qr">' + kpQR.svg(kpLoginUrl()) + '</div></div>';
+        } catch (e) {
+            console.log('QR gagal dibuat', e);
+            return '<div class="kp-qrbox"></div>';
+        }
+    }
+
     function submitKartu() {
         $('#set-kartu').submit();
     }
@@ -594,11 +909,10 @@ CSS;
             '<div class="kp-main">' +
             '<table class="kp-data">' +
             '<tr><td>Nama</td><td>:</td><td><b>' + d.nama + '</b></td></tr>' +
-            '<tr><td>Kelas</td><td>:</td><td>' + d.nama_kelas + '</td></tr>' +
-            '<tr><td>Jenis Kelamin</td><td>:</td><td>' + labelJK(d.jenis_kelamin) + '</td></tr>' +
             '<tr><td>Username</td><td>:</td><td><b>' + d.username + '</b></td></tr>' +
             '<tr><td>Password</td><td>:</td><td><b>' + d.password + '</b></td></tr>' +
             '</table>' +
+            '<div class="kp-bottom">' + kpQrHtml() +
             '<div class="kp-ttd"' + ttdStyle + '>' +
             '<span>' + oldKota + '</span><span>' + oldTgl + '</span><br>' +
             'Kepala ' + satuanPend +
@@ -608,7 +922,7 @@ CSS;
             '</div>' +
             '</div>' +
             '</div>' +
-            '<div class="kp-foot">Kartu ini wajib dibawa selama ujian berlangsung</div>' +
+            '</div>' +
             '</div>';
     }
 
@@ -656,6 +970,12 @@ CSS;
     }
 
     $(document).ready(function () {
+        try {
+            $('#prev-qr').html(kpQR.svg(kpLoginUrl()));
+        } catch (e) {
+            console.log('QR gagal dibuat', e);
+        }
+
         $("#header-1").on("change keyup paste", function () {
             var currentVal = $(this).val();
             if (currentVal === oldVal1) {

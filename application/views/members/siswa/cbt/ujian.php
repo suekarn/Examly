@@ -284,6 +284,18 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
     display: block !important;
     font-size: 16px !important;
 }
+.swal2-popup .selamat-nilai {
+    display: block !important;
+    text-align: center !important;
+    font-size: 80px !important;
+    font-weight: 800 !important;
+    line-height: 1.1 !important;
+    color: #28a745 !important;
+    margin: 4px 0 10px !important;
+}
+.swal2-popup .selamat-nilai.nilai-merah { color: #dc3545 !important; }
+.swal2-popup .selamat-nilai.nilai-kuning { color: #f5a100 !important; }
+.swal2-popup .selamat-nilai.nilai-hijau { color: #28a745 !important; }
 
 .checkmark {
     display: inline-flex !important;
@@ -654,6 +666,8 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
     var elem = document.documentElement;
     history.pushState(null, null, '<?php echo $_SERVER["REQUEST_URI"]; ?>');
     window.addEventListener('popstate', function (event) {
+        // pasang lagi state-nya supaya gesture/tombol Back berikutnya tidak keluar dari halaman ujian
+        try { history.pushState(null, null, location.href); } catch (e) {}
         let lastNomor = parseInt(sessionStorage.getItem('last_nomor_' + idSiswaGlobal + '_' + idJadwalGlobal)) || 1;
         loadSoalNomor(lastNomor);
     });
@@ -675,6 +689,12 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
 
     let autosaveDebounceTimer = null;
     let sedangJeda = false;   // true selama ujian dijeda admin
+    let loadSeq = 0;          // nomor urut permintaan soal; respon permintaan lama diabaikan
+    let loadXhr = null;       // permintaan soal yang sedang berjalan (bisa dibatalkan)
+    let loadRetryTimer = null;
+    let pendingSaves = 0;     // jumlah penyimpanan jawaban yang belum selesai
+    let saveVersion = {};     // versi simpan terakhir per nomor soal
+    let selesaiTunggu = 0;
     
     const idSiswaGlobal = '<?= isset($siswa->id_siswa) ? $siswa->id_siswa : "anon" ?>';
     const idJadwalGlobal = '<?= isset($jadwal->id_jadwal) ? $jadwal->id_jadwal : "anon" ?>';
@@ -728,6 +748,77 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         try { return strip(a) === strip(b); } catch (e) { return false; }
     }
 
+    /* Notifikasi error yang aman (tidak error bila showDangerToast tidak tersedia) */
+    function notifGagal(pesan) {
+        try {
+            if (typeof showDangerToast === 'function') { showDangerToast(pesan); return; }
+            if ($.toast) {
+                $.toast({ heading: 'Perhatian', text: pesan, icon: 'error', loaderBg: '#f2a654', position: 'bottom-center', hideAfter: 5000 });
+            }
+        } catch (e) {}
+    }
+
+    function escapeHtml(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    /* Ikon tombol "Berikutnya" berputar saat soal dimuat (di HP teks tombol disembunyikan) */
+    function setNextLoading(on) {
+        var $ic = $('#ic-btn');
+        if (!$ic.length) return;
+        if (on) {
+            if (!$ic.hasClass('fa-spin')) {
+                $ic.data('semula', $ic.hasClass('fa-check-circle') ? 'fa-check-circle' : 'fa-arrow-circle-right');
+            }
+            $ic.removeClass('fa-arrow-circle-right fa-check-circle').addClass('fa-spinner fa-spin');
+        } else if ($ic.hasClass('fa-spin')) {
+            $ic.removeClass('fa-spinner fa-spin').addClass($ic.data('semula') || 'fa-arrow-circle-right');
+        }
+    }
+
+    /* Kirim jawaban ke server; bila gagal (sinyal HP) otomatis dicoba ulang, bukan hilang diam-diam */
+    function kirimJawaban(formData, nomorKirim, jawabanSebelum, versi, percobaan) {
+        if (percobaan === 1) pendingSaves++;
+        var selesaiKirim = function () { pendingSaves = Math.max(0, pendingSaves - 1); };
+        $.ajax({
+            url: base_url + 'siswa/savejawaban',
+            method: 'POST',
+            processData: false,
+            contentType: false,
+            data: formData,
+            timeout: 15000,
+            success: function (response) {
+                selesaiKirim();
+                if (response && response.jeda) {
+                    // server menolak karena ujian sedang dijeda: jawaban belum tersimpan
+                    if (nomorKirim === nomorSoal) jawabanSiswa = jawabanSebelum;
+                    masukJeda();
+                    return;
+                }
+                if (response && response.soal_terjawab !== undefined) {
+                    soalTerjawab = parseInt(response.soal_terjawab) || 0;
+                    perbaruiProgressBar();
+                }
+            },
+            error: function () {
+                // sudah ada jawaban yang lebih baru untuk nomor ini: jangan kirim ulang yang lama
+                if (saveVersion[nomorKirim] !== versi) { selesaiKirim(); return; }
+                if (percobaan < 4) {
+                    setTimeout(function () {
+                        if (saveVersion[nomorKirim] !== versi) { selesaiKirim(); return; }
+                        kirimJawaban(formData, nomorKirim, jawabanSebelum, versi, percobaan + 1);
+                    }, 2000 * percobaan);
+                } else {
+                    selesaiKirim();
+                    if (nomorKirim === nomorSoal) jawabanSiswa = jawabanSebelum; // akan dicoba lagi saat pindah soal
+                    notifGagal('Jawaban nomor ' + nomorKirim + ' belum tersimpan. Periksa koneksi, lalu pilih ulang jawabannya.');
+                }
+            }
+        });
+    }
+
     function checkAndSaveJawaban() {
         if (sedangJeda) return;
         var jwb1 = jawabanSiswa;
@@ -755,26 +846,9 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
                 }
             }
 
-            $.ajax({
-                url: base_url + 'siswa/savejawaban',
-                method: 'POST',
-                processData: false,
-                contentType: false,
-                data: formData,
-                success: function (response) {
-                    if (response && response.jeda) {
-                        // server menolak karena ujian sedang dijeda: jawaban belum tersimpan
-                        if (nomorKirim === nomorSoal) jawabanSiswa = jawabanSebelum;
-                        masukJeda();
-                        return;
-                    }
-                    if (response && response.soal_terjawab !== undefined) {
-                        soalTerjawab = parseInt(response.soal_terjawab);
-                        perbaruiProgressBar();
-                    }
-                }
-            });
-            
+            saveVersion[nomorKirim] = (saveVersion[nomorKirim] || 0) + 1;
+            kirimJawaban(formData, nomorKirim, jawabanSebelum, saveVersion[nomorKirim], 1);
+
             jawabanSiswa = jawabanBaru;
         }
     }
@@ -891,7 +965,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
 
     // Klik hanya diblokir saat soal sedang di-zoom lalu digeser (bukan saat tap biasa)
     window.addEventListener('click', function(e) {
-        if (hasMovedSignificant && scale > 1) {
+        if (hasMovedSignificant && scale > 1 && !$(e.target).closest('.sticky-nav-top, .sticky-nav-bottom').length) {
             e.preventDefault();
             e.stopPropagation();
         }
@@ -1021,7 +1095,12 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
             if (pf.error || !pf.data) {
                 loadSoalNomor(startNomor, true);
             } else {
-                terimaSoal(pf.data, true);
+                try {
+                    terimaSoal(pf.data, true);
+                } catch (e) {
+                    console.error(e);
+                    loadSoalNomor(startNomor, true);
+                }
             }
         };
         if (pf && pf.nomor === startNomor) {
@@ -1034,17 +1113,20 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
 
     function terimaSoal(data, isInitial) {
         $('#loading').addClass('d-none');
-        if (data && data.jeda) { masukJeda(); return; }
+        // respon bukan JSON/objek (mis. halaman error/login): jangan dirender, biar ditangani sebagai gagal muat
+        if (!data || typeof data !== 'object') throw new Error('Respon soal tidak valid');
+        if (data.jeda) { masukJeda(); return; }
+        if (!data.durasi) { durasiHilang(); return; }
 
         if (isInitial && tampilDariCache) {
             tampilDariCache = false;
             // Jika siswa sudah menjawab saat tampilan cache, atau data sama persis: jangan render ulang
             if (jawabanBaru !== null || bandingkanData(dataCache, data)) {
-                soalTotal = data.soal_total;
-                soalTerjawab = data.soal_terjawab;
+                soalTotal = parseInt(data.soal_total) || 0;
+                soalTerjawab = parseInt(data.soal_terjawab) || 0;
                 perbaruiProgressBar();
                 if (jawabanBaru === null) simpanCacheSoal(data);
-                if (data.durasi) applyDurasi(data); else window.location.href = base_url + 'siswa/cbt';
+                if (data.durasi) applyDurasi(data); else durasiHilang();
                 return;
             }
         }
@@ -1066,6 +1148,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         sedangMemuatSoal = false;
         navDikunci = false;
         $('#loading').addClass('d-none');
+        setNextLoading(false);
         $('#next').removeAttr('disabled');
         if (nomorSoal > 1) $('#prev').removeAttr('disabled');
     }
@@ -1077,45 +1160,60 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         failsafeNav = setTimeout(unlockNavigasi, 40000);
     }
 
-    function loadSoalNomor(nomor, force, percobaan) {
+    function loadSoalNomor(nomor, force, percobaan, seq) {
         if (sedangJeda) return;
         percobaan = percobaan || 1;
+        // percobaan ulang milik permintaan lama yang sudah digantikan klik baru: abaikan
+        if (seq !== undefined && seq !== loadSeq) return;
+        if (isNaN(parseInt(nomor)) || nomor < 1) { unlockNavigasi(); return; }
         if (!force && nomor == nomorSoal) { if (navDikunci) unlockNavigasi(); return; }
-        $('#loading').removeClass('d-none');
 
-        var dataPost = $('#up').serialize() + '&nomor=' + nomor + '&timer=' + $('#timer').text() + '&elapsed=' + elapsed;
-        if (soalTotal === 0 || nomor <= parseInt(soalTotal)) {
-            sedangMemuatSoal = true;
-            $.ajax({
-                type: 'POST',
-                url: base_url + 'siswa/loadnomorsoal',
-                data: dataPost,
-                timeout: 15000, // jangan menggantung selamanya di sinyal lemah
-                success: function (data) {
-                    clearTimeout(failsafeNav);
-                    sedangMemuatSoal = false;
-                    navDikunci = false;
-                    try {
-                        terimaSoal(data, !!force);
-                    } catch (e) {
-                        console.error(e);
-                        unlockNavigasi();
-                        showDangerToast('Gagal menampilkan soal, silakan klik lagi');
-                    }
-                },
-                error: function (xhr, error, status) {
-                    if (percobaan < 3) {
-                        // coba ulang otomatis (maks. 3x) untuk koneksi HP yang tidak stabil
-                        setTimeout(function () { loadSoalNomor(nomor, force, percobaan + 1); }, 1000);
-                    } else {
-                        unlockNavigasi();
-                        showDangerToast('Koneksi lemah, soal gagal dimuat. Silakan klik lagi.');
-                    }
-                }
-            });
-        } else {
-            selesai();
+        var total = parseInt(soalTotal) || 0;
+        if (total > 0 && nomor > total) { selesai(); return; }
+
+        if (seq === undefined) {
+            // permintaan baru membatalkan permintaan lama (klik berulang / sinyal lemah)
+            seq = ++loadSeq;
+            clearTimeout(loadRetryTimer);
+            if (loadXhr) { try { loadXhr.abort(); } catch (e) {} loadXhr = null; }
         }
+
+        $('#loading').removeClass('d-none');
+        var dataPost = $('#up').serialize() + '&nomor=' + nomor + '&timer=' + $('#timer').text() + '&elapsed=' + elapsed;
+        sedangMemuatSoal = true;
+        loadXhr = $.ajax({
+            type: 'POST',
+            url: base_url + 'siswa/loadnomorsoal',
+            data: dataPost,
+            dataType: 'json',
+            timeout: 15000, // jangan menggantung selamanya di sinyal lemah
+            success: function (data) {
+                if (seq !== loadSeq) return; // respon usang, sudah ada permintaan yang lebih baru
+                loadXhr = null;
+                clearTimeout(failsafeNav);
+                sedangMemuatSoal = false;
+                navDikunci = false;
+                try {
+                    terimaSoal(data, !!force);
+                } catch (e) {
+                    console.error(e);
+                    unlockNavigasi();
+                    notifGagal('Gagal menampilkan soal, silakan klik lagi');
+                }
+            },
+            error: function (xhr, textStatus) {
+                if (seq !== loadSeq || textStatus === 'abort') return;
+                loadXhr = null;
+                if (percobaan < 3) {
+                    // coba ulang otomatis (maks. 3x) untuk koneksi HP yang tidak stabil
+                    if (percobaan === 1) notifGagal('Koneksi lambat, mencoba memuat soal lagi...');
+                    loadRetryTimer = setTimeout(function () { loadSoalNomor(nomor, force, percobaan + 1, seq); }, 1000);
+                } else {
+                    unlockNavigasi();
+                    notifGagal('Koneksi lemah, soal gagal dimuat. Silakan klik lagi.');
+                }
+            }
+        });
     }
 
     function loadSoal(datas) {
@@ -1125,12 +1223,14 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
     }
 
     function setKonten(data) {
+        // data tidak valid jangan sampai merusak nomorSoal/soalTotal (penyebab tombol berikutnya salah arah)
+        if (!data || isNaN(parseInt(data.soal_nomor))) throw new Error('Data soal tidak valid');
         idSoal = data.soal_id;
         idSoalSiswa = data.soal_siswa_id;
         nomorSoal = parseInt(data.soal_nomor);
         jenisSoal = data.soal_jenis;
-        soalTerjawab = data.soal_terjawab;
-        soalTotal = data.soal_total;
+        soalTerjawab = parseInt(data.soal_terjawab) || 0;
+        soalTotal = parseInt(data.soal_total) || 0;
         
         sessionStorage.setItem('last_nomor_' + idSiswaGlobal + '_' + idJadwalGlobal, nomorSoal);
         perbaruiProgressBar();
@@ -1154,16 +1254,17 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         }
 
         $('#nomor-soal').html('<span class="d-none d-md-inline mr-1">Nomor</span> ' + nomorSoal);
+        try {
         $('#konten-soal').html(data.soal_soal);
         var jenis = data.soal_jenis;
         var html = '';
         
         if (jenis == "1") {
             $.each(data.soal_opsi, function (key, opsis) {
-                if (opsis.valAlias != "") {
+                if (opsis.valAlias != null && opsis.valAlias != "") {
                     html += '<label class="container-jawaban font-weight-normal">' + opsis.opsi +
-                        '<input type="radio" name="jawaban" value="' + opsis.value.toUpperCase() + '" data-jawabansiswa="' + opsis.value.toUpperCase() + '" data-jawabanalias="' + opsis.valAlias.toUpperCase() + '" onclick="submitJawaban(this)" ' + opsis.checked + '>' +
-                        '<span class="checkmark shadow text-center align-middle">' + opsis.valAlias.toUpperCase() + '</span>' +
+                        '<input type="radio" name="jawaban" value="' + String(opsis.value == null ? '' : opsis.value).toUpperCase() + '" data-jawabansiswa="' + String(opsis.value == null ? '' : opsis.value).toUpperCase() + '" data-jawabanalias="' + String(opsis.valAlias == null ? '' : opsis.valAlias).toUpperCase() + '" onclick="submitJawaban(this)" ' + opsis.checked + '>' +
+                        '<span class="checkmark shadow text-center align-middle">' + String(opsis.valAlias == null ? '' : opsis.valAlias).toUpperCase() + '</span>' +
                         '</label>';
                 }
             });
@@ -1171,7 +1272,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         } else if (jenis == "2") {
             $.each(data.soal_opsi, function (key, opsis) {
                 html += '<div class="custom-control custom-checkbox checkbox-xl">' +
-                    '<input type="checkbox" class="check2 custom-control-input" id="check'+key+'" name="jawaban" value="' + opsis.value.toUpperCase() + '" data-max="' + data.max_jawaban[0] + '" data-jawabansiswa="' + opsis.value.toUpperCase() + '" onclick="submitJawaban(this)" ' + opsis.checked + '>' +
+                    '<input type="checkbox" class="check2 custom-control-input" id="check'+key+'" name="jawaban" value="' + String(opsis.value == null ? '' : opsis.value).toUpperCase() + '" data-max="' + (data.max_jawaban ? data.max_jawaban[0] : '') + '" data-jawabansiswa="' + String(opsis.value == null ? '' : opsis.value).toUpperCase() + '" onclick="submitJawaban(this)" ' + opsis.checked + '>' +
                     '<label class="custom-control-label font-weight-normal" for="check'+key+'">' + opsis.opsi +'</label>' +
                     '</div>';
             });
@@ -1228,7 +1329,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
                 }
             });
         } else if (jenis == "4") {
-            html += '<div class="pr-4"><span class="">JAWABAN:</span><br><div class="row"><div class="col-12 col-sm-8 col-md-6 col-lg-4"><input id="jawaban-isian" class="pl-1 form-control" type="text" name="jawaban" value="' + jawabanSiswa + '" placeholder="Tulis jawaban disini"/><br></div></div></div>';
+            html += '<div class="pr-4"><span class="">JAWABAN:</span><br><div class="row"><div class="col-12 col-sm-8 col-md-6 col-lg-4"><input id="jawaban-isian" class="pl-1 form-control" type="text" name="jawaban" value="' + escapeHtml(jawabanSiswa) + '" placeholder="Tulis jawaban disini"/><br></div></div></div>';
             $('#konten-jawaban').html(html);
             $("#jawaban-isian").on('input', function () { submitJawaban(null); });
         } else {
@@ -1257,7 +1358,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         var $imgs =$('.konten-soal-jawab').find('img');
         $.each($imgs, function () {
             var curSrc = $(this).attr('src');
-            if (!curSrc.includes("uploads")) return;
+            if (!curSrc || curSrc.indexOf("uploads") === -1) return;
             var newSrc = '';
             if (curSrc.indexOf("http") === -1 && curSrc.indexOf("data:image") === -1) {
                 newSrc = base_url + curSrc;
@@ -1272,7 +1373,40 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
             });
         });
 
-        $('video').css({'width': '100%', 'max-height': '100%'});
+        /* ===== Perbaikan video (Android) ===== */
+        $('.konten-soal-jawab').find('video, audio, source').each(function () {
+            var $el = $(this);
+            var curSrc = $el.attr('src');
+            if (!curSrc || curSrc.indexOf('uploads') === -1) return;
+            var newSrc = curSrc;
+            if (curSrc.indexOf('http') === -1 && curSrc.indexOf('data:') === -1) {
+                newSrc = base_url + curSrc.replace(/^\/+/, '');
+            } else if (curSrc.indexOf(base_url) === -1) {
+                newSrc = base_url + 'uploads' + curSrc.split('uploads')[1];
+            }
+            $el.attr('src', newSrc);
+        });
+
+        $('.konten-soal-jawab').find('video').each(function () {
+            var v = this, $v = $(v);
+            $v.css({'width': '100%', 'max-height': '100%'})
+              .attr({'controls': 'controls', 'playsinline': '', 'webkit-playsinline': '', 'preload': 'metadata'});
+            var gagal = function () {
+                if ($v.next('.video-gagal').length) return;
+                var u = v.currentSrc || $v.attr('src') || $v.find('source').attr('src') || '';
+                $v.after('<div class="video-gagal alert alert-warning mt-2" style="font-size:14px">' +
+                    'Video tidak dapat diputar di perangkat ini. ' +
+                    (u ? '<a href="' + u + '" target="_blank" rel="noopener">Buka video di tab baru</a>' : '') +
+                    '</div>');
+            };
+            v.addEventListener('error', gagal, true);
+            v.load();
+        });
+
+        } catch (e) {
+            console.error(e);
+            notifGagal('Sebagian isi soal gagal ditampilkan. Anda tetap dapat lanjut ke soal lain.');
+        }
 
         applyDurasi(data);
     }
@@ -1351,7 +1485,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
 
     function applyDurasi(data) {
         if (!data.durasi) {
-            window.location.href = base_url + 'siswa/cbt';
+            durasiHilang();
         } else {
             setElapsed(data.durasi);
             if (timerSelesai) { clearTimeout(timerSelesai); timerSelesai = null; }
@@ -1361,7 +1495,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
             var txtnext = $('#text-next');
             $('#ic-btn').remove();
 
-            if (soalTotal === nomorSoal && data.durasi.mulai != null && data.durasi.mulai != '0') {
+            if (parseInt(soalTotal) === nomorSoal && data.durasi.mulai != null && data.durasi.mulai != '0') {
                 next.removeClass('btn-primary').addClass('btn-success').append('<i id="ic-btn" class="fa fa-check-circle" style="font-size: 18px;"></i>');
                 txtnext.html('<b>Selesai</b>');
                 setTimerSelesai(next, data.durasi);
@@ -1386,26 +1520,40 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
 
                 clearTimeout(autosaveDebounceTimer);
 
-                $.ajax({
-                    url: base_url + 'siswa/savejawaban',
-                    method: 'POST',
-                    data: $('#jawab').serialize() + '&jadwal=' + jadwal + '&siswa=' + siswa + '&bank=' + bank + '&waktu=' + $('#timer').text() + '&elapsed=' + elapsed + '&data=' + JSON.stringify(jsonJawaban),
-                    success: function () {
-                        $('.konten-soal-jawab').html('');
-                        localStorage.removeItem(storageKey); 
-                        sessionStorage.removeItem('last_nomor_' + idSiswaGlobal + '_' + idJadwalGlobal);
-                        clearSoalCache();
-                        sessionStorage.removeItem('rules_accepted_' + idSiswaGlobal + '_' + idJadwalGlobal);
-                        dialogWaktu();
-                    }
-                });
+                var bersihkanLaluTampil = function (respon) {
+                    $('.konten-soal-jawab').html('');
+                    localStorage.removeItem(storageKey);
+                    sessionStorage.removeItem('last_nomor_' + idSiswaGlobal + '_' + idJadwalGlobal);
+                    clearSoalCache();
+                    sessionStorage.removeItem('rules_accepted_' + idSiswaGlobal + '_' + idJadwalGlobal);
+                    dialogWaktu(respon);
+                };
+                var kirimAkhir = function (percobaan) {
+                    $.ajax({
+                        url: base_url + 'siswa/savejawaban',
+                        method: 'POST',
+                        timeout: 15000,
+                        data: $('#jawab').serialize() + '&jadwal=' + jadwal + '&siswa=' + siswa + '&bank=' + bank + '&waktu=' + $('#timer').text() + '&elapsed=' + elapsed + '&data=' + encodeURIComponent(JSON.stringify(jsonJawaban)),
+                        success: function (respon) { bersihkanLaluTampil(respon); },
+                        error: function () {
+                            if (percobaan < 5) {
+                                setTimeout(function () { kirimAkhir(percobaan + 1); }, 3000);
+                            } else {
+                                // waktu memang sudah habis; jangan biarkan siswa terkunci di halaman ini
+                                bersihkanLaluTampil(null);
+                            }
+                        }
+                    });
+                };
+                kirimAkhir(1);
             }
         });
     }
 
     function nextSoal() {
         if (sedangJeda) return;
-        $('#next').attr('disabled', 'disabled');
+        $('#prev, #next').attr('disabled', 'disabled');
+        setNextLoading(true);
         pasangFailsafeNav();
         nav = (nomorSoal + 1);
         checkAndSaveJawaban();
@@ -1414,7 +1562,7 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
 
     function prevSoal() {
         if (sedangJeda) return;
-        $('#prev').attr('disabled', 'disabled');
+        $('#prev, #next').attr('disabled', 'disabled');
         pasangFailsafeNav();
         nav = (nomorSoal - 1);
         checkAndSaveJawaban();
@@ -1512,7 +1660,15 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
 
     /* MODIFIKASI: Menambahkan notifikasi soal yang belum dikerjakan beserta nomor soalnya */
     function selesai() {
-        if (soalTotal === soalTerjawab) {
+        // tunggu penyimpanan jawaban terakhir selesai supaya hitungan soal terjawab akurat
+        if (pendingSaves > 0 && selesaiTunggu < 25) {
+            selesaiTunggu++;
+            setTimeout(selesai, 400);
+            return;
+        }
+        selesaiTunggu = 0;
+        var total = parseInt(soalTotal) || 0;
+        if (total > 0 && (parseInt(soalTerjawab) || 0) >= total) {
             swal.fire({
                 title: "Kamu yakin?",
                 text: "Kamu akan menyelesaikan ujian",
@@ -1539,25 +1695,8 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
                         clearSoalCache();
                                 sessionStorage.removeItem('rules_accepted_' + idSiswaGlobal + '_' + idJadwalGlobal);
                                 // Pesan selamat, setelah OK logout lalu ke halaman login siswa
-                                swal.fire({
-                                    title: "",
-                                    html:
-                                        '<style>' +
-                                        '@keyframes jempolMuncul{0%{transform:scale(0) rotate(-30deg);opacity:0}60%{transform:scale(1.25) rotate(10deg);opacity:1}100%{transform:scale(1) rotate(0)}}' +
-                                        '@keyframes jempolGoyang{0%,100%{transform:rotate(0) translateY(0)}25%{transform:rotate(-14deg) translateY(-6px)}75%{transform:rotate(10deg) translateY(-3px)}}' +
-                                        '.jempol-wrap{display:flex;justify-content:center;margin:8px 0 14px}' +
-                                        '.jempol-ikon{font-size:84px;line-height:1;color:#28a745;display:inline-block;transform-origin:bottom left;' +
-                                        'animation:jempolMuncul .7s ease-out both,jempolGoyang 1.4s ease-in-out .8s infinite}' +
-                                        '</style>' +
-                                        '<div class="jempol-wrap"><i class="fa fa-thumbs-up jempol-ikon"></i></div>' +
-                                        '<div class="selamat-judul">Selamat!</div>' +
-                                        '<div class="selamat-teks">Anda telah menyelesaikan ujian.</div>',
-                                    confirmButtonText: "OK",
-                                    allowOutsideClick: false,
-                                    allowEscapeKey: false
-                                }).then(function () {
-                                    window.location.href = base_url + 'logout';
-                                });
+                                // Tampilkan nilai hanya jika opsi "Tampilkan Hasil" aktif di jadwal
+                                dialogSelamat(respon);
                             } else {
                                 swal.fire({ title: "Gagal", text: "Tidak bisa menyelesaikan ujian", icon: "error" });
                             }
@@ -1583,6 +1722,23 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
                     belumDijawab.push(i);
                 }
             }
+            if (belumDijawab.length === 0) {
+                // catatan di perangkat bilang semua terjawab, tetapi server belum mencatat semuanya.
+                // Jangan biarkan siswa buntu: arahkan memeriksa lewat daftar soal.
+                swal.fire({
+                    title: "Jawaban belum sinkron",
+                    html: "Server baru mencatat <b>" + (parseInt(soalTerjawab) || 0) + "</b> dari <b>" + total + "</b> soal terjawab.<br>Silakan periksa kembali jawaban Anda melalui daftar soal.",
+                    icon: "warning",
+                    confirmButtonText: "OK",
+                    allowOutsideClick: false
+                }).then(function () {
+                    $('#next').removeAttr('disabled');
+                    $('#loading').addClass('d-none');
+                    unlockNavigasi();
+                    bukaDaftarSoal();
+                });
+                return;
+            }
             let pesan = "Masih ada soal yang belum dikerjakan.<br><br>Nomor yang belum dijawab:<br><b style='color:red;'>" + belumDijawab.join(', ') + "</b>";
             swal.fire({
                 title: "BELUM SELESAI!",
@@ -1604,8 +1760,112 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         }
     }
 
-    function dialogWaktu() {
-        swal.fire({ title: "Sudah Habis", text: "Waktu Ujian sudah habis", icon: "warning", allowOutsideClick: false, confirmButtonText: "OK" }).then(() => {
+    // Keterangan tambahan sesuai warna nilai (ubah teks/batas sesuai kebutuhan)
+    function keteranganNilai(n) {
+        n = parseFloat(n);
+        var warna, teks;
+        if (n < 60) {
+            warna = '#dc3545';
+            teks = 'Nilai kamu belum mencapai batas tuntas.';
+        } else if (n < 80) {
+            warna = '#d48806';
+            teks = 'Cukup baik!';
+        } else {
+            warna = '#28a745';
+            teks = 'Luar biasa!<br>Pertahankan prestasimu!';
+        }
+        return '<div class="selamat-teks" style="color:' + warna + ' !important;font-weight:600;margin-bottom:6px">' + teks + '</div>';
+    }
+
+    // Warna nilai seperti lampu lalu lintas (ubah batas sesuai kebutuhan)
+    function kelasNilai(n) {
+        n = parseFloat(n);
+        if (n < 60) return 'nilai-merah';    // rendah
+        if (n < 80) return 'nilai-kuning';   // sedang
+        return 'nilai-hijau';                // tinggi
+    }
+
+    // Penanda: dialog akhir ujian (Selamat / waktu habis) sudah tampil, cegah tampil dobel
+    var akhirDitampilkan = false;
+
+    // Dialog "Selamat" + nilai (dipakai tombol Selesai dan Paksa Selesai dari pengawas)
+    function dialogSelamat(respon) {
+        akhirDitampilkan = true;
+        $('#overlay-jeda').css('display', 'none');
+        var hasilHtml = '';
+        if (respon && respon.tampil_hasil && respon.nilai !== undefined) {
+            hasilHtml = '<div class="selamat-teks" style="margin-top:14px">Nilai Anda</div>' +
+                        '<div class="selamat-nilai ' + kelasNilai(respon.nilai) + '">' + respon.nilai + '</div>' + keteranganNilai(respon.nilai);
+        }
+        swal.fire({
+            title: "",
+            html:
+                '<style>' +
+                '@keyframes jempolMuncul{0%{transform:scale(0) rotate(-30deg);opacity:0}60%{transform:scale(1.25) rotate(10deg);opacity:1}100%{transform:scale(1) rotate(0)}}' +
+                '@keyframes jempolGoyang{0%,100%{transform:rotate(0) translateY(0)}25%{transform:rotate(-14deg) translateY(-6px)}75%{transform:rotate(10deg) translateY(-3px)}}' +
+                '.jempol-wrap{display:flex;justify-content:center;margin:8px 0 14px}' +
+                '.jempol-ikon{font-size:84px;line-height:1;color:#28a745;display:inline-block;transform-origin:bottom left;' +
+                'animation:jempolMuncul .7s ease-out both,jempolGoyang 1.4s ease-in-out .8s infinite}' +
+                '</style>' +
+                '<div class="jempol-wrap"><i class="fa fa-thumbs-up jempol-ikon"></i></div>' +
+                '<div class="selamat-judul">Selamat!</div>' +
+                '<div class="selamat-teks">Anda telah menyelesaikan ujian.</div>' + hasilHtml,
+            confirmButtonText: "OK",
+            allowOutsideClick: false,
+            allowEscapeKey: false
+        }).then(function () {
+            window.location.href = base_url + 'logout';
+        });
+    }
+
+    // Ujian ditutup dari server (Paksa Selesai): hentikan semua aktivitas lalu tampilkan pesan Selamat
+    function tampilSelamatDitutup(res) {
+        if (akhirDitampilkan) return;
+        clearTimeout(autosaveDebounceTimer);
+        if (timerOut) { clearTimeout(timerOut); timerOut = null; }
+        if (timerSelesai) { clearTimeout(timerSelesai); timerSelesai = null; }
+        loadSeq++;
+        clearTimeout(loadRetryTimer);
+        if (loadXhr) { try { loadXhr.abort(); } catch (e) {} loadXhr = null; }
+        $('#loading').addClass('d-none');
+        $('#prev, #next').attr('disabled', 'disabled');
+        try {
+            localStorage.removeItem(storageKey);
+            sessionStorage.removeItem('last_nomor_' + idSiswaGlobal + '_' + idJadwalGlobal);
+            clearSoalCache();
+            sessionStorage.removeItem('rules_accepted_' + idSiswaGlobal + '_' + idJadwalGlobal);
+        } catch (e) {}
+        dialogSelamat(res);
+    }
+
+    // Server tidak mengirim data durasi: bisa jadi ujian ditutup paksa. Cek dulu sebelum kembali ke daftar ujian.
+    function durasiHilang() {
+        if (akhirDitampilkan) return;
+        $.ajax({
+            type: 'POST',
+            url: base_url + 'siswa/statusWaktu',
+            data: { jadwal: idJadwalGlobal },
+            dataType: 'json',
+            timeout: 8000,
+            success: function (res) {
+                if (res && res.selesai) { tampilSelamatDitutup(res); }
+                else { window.location.href = base_url + 'siswa/cbt'; }
+            },
+            error: function () { window.location.href = base_url + 'siswa/cbt'; }
+        });
+    }
+
+    function dialogWaktu(respon) {
+        if (akhirDitampilkan) return;
+        akhirDitampilkan = true;
+        var teks = "Waktu Ujian sudah habis";
+        var html = '<div>' + teks + '</div>';
+        // Tampilkan nilai hanya jika opsi "Tampilkan Hasil" aktif di jadwal
+        if (respon && respon.tampil_hasil && respon.nilai !== undefined) {
+            html += '<div class="selamat-teks" style="margin-top:14px">Nilai Anda</div>' +
+                    '<div class="selamat-nilai ' + kelasNilai(respon.nilai) + '">' + respon.nilai + '</div>' + keteranganNilai(respon.nilai);
+        }
+        swal.fire({ title: "Sudah Habis", html: html, icon: "warning", allowOutsideClick: false, allowEscapeKey: false, confirmButtonText: "OK" }).then(() => {
             window.location.href = base_url + 'logout';
         });
     }
@@ -1677,6 +1937,10 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
         if (timerOut) { clearTimeout(timerOut); timerOut = null; }
         if (timerSelesai) { clearTimeout(timerSelesai); timerSelesai = null; }
         clearTimeout(autosaveDebounceTimer);
+        loadSeq++;
+        clearTimeout(loadRetryTimer);
+        if (loadXhr) { try { loadXhr.abort(); } catch (e) {} loadXhr = null; }
+        setNextLoading(false);
         sedangMemuatSoal = false;
         navDikunci = false;
         $('#loading').addClass('d-none');
@@ -1705,6 +1969,8 @@ p:not(.katex *), span:not(.katex):not(.katex *), div:not(.katex *), label, li, t
             dataType: 'json',
             timeout: 8000,
             success: function (res) {
+                if (akhirDitampilkan) return;
+                if (res && res.selesai) { tampilSelamatDitutup(res); return; }
                 if (!res || !res.ada) return;
                 if (res.jeda) masukJeda();
                 else if (sedangJeda) keluarJeda(res);

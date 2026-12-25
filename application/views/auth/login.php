@@ -357,6 +357,7 @@ if (!headers_sent()) {
             <?php
             $options_html = '';
             $is_jadwal_aktif = false;
+            $ada_jadwal_remidial = false;
 
             try {
                 include(APPPATH . 'config/database.php');
@@ -372,14 +373,55 @@ if (!headers_sent()) {
                     ]
                 );
 
-                $stmt_jadwal = $pdo->prepare("SELECT * FROM cbt_jadwal WHERE status = '1'");
+                // Samakan status jadwal dengan tanggal & jam sekarang, supaya dropdown
+                // tidak menampilkan data basi (jadwal sudah lewat / belum diperbarui).
+                try {
+                    $CI_login =& get_instance();
+                    $CI_login->load->helper('jam_ujian');
+                    jadwal_sinkron_status();
+                } catch (Throwable $e_sync) {
+                    // jika sinkronisasi gagal, tetap lanjut memakai status yang ada di database
+                }
+
+                // OTOMATIS AKTIFKAN BANK SOAL: setiap jadwal baru yang aktif (status = '1')
+                // otomatis mengaktifkan bank soal & status_soal agar tidak terblokir di dashboard.
+                try {
+                    $pdo->exec("
+                        UPDATE cbt_bank_soal b
+                        INNER JOIN cbt_jadwal j ON j.id_bank = b.id_bank
+                        SET b.status = '1', b.status_soal = '1'
+                        WHERE j.status = '1' AND (b.status != '1' OR b.status_soal != '1')
+                    ");
+                } catch (Exception $e_bank) {
+                    // abaikan jika gagal
+                }
+
+                // Jadwal remidial = jadwal yang punya daftar peserta khusus (cbt_jadwal_peserta).
+                $jadwal_remidial = [];
+                try {
+                    $st_rem = $pdo->query("SELECT DISTINCT id_jadwal FROM cbt_jadwal_peserta");
+                    foreach ($st_rem->fetchAll(PDO::FETCH_COLUMN) as $idj_rem) {
+                        $jadwal_remidial[$idj_rem] = true;
+                        $ada_jadwal_remidial = true;
+                    }
+                } catch (Exception $e_rem) {
+                    // tabel belum ada: anggap tidak ada jadwal remidial
+                }
+
+                $stmt_jadwal = $pdo->prepare("SELECT * FROM cbt_jadwal WHERE status = '1' ORDER BY jam_ke ASC, id_jadwal ASC");
                 $stmt_jadwal->execute();
                 $jadwal_list = $stmt_jadwal->fetchAll(PDO::FETCH_ASSOC);
 
                 if (!empty($jadwal_list)) {
-                    $is_jadwal_aktif = true;
                     foreach ($jadwal_list as $row) {
                         $id_jadwal = $row['id_jadwal'];
+
+                        // Sembunyikan jadwal remidial dari daftar awal sebelum username siswa diketik
+                        if (isset($jadwal_remidial[$id_jadwal])) {
+                            continue;
+                        }
+
+                        $is_jadwal_aktif = true;
                         $id_bank = $row['id_bank'];
                         $text_tampil = "Ujian Aktif";
 
@@ -442,6 +484,7 @@ if (!headers_sent()) {
             } catch (Exception $e) {
                 $options_html = '<option value="" disabled>Gagal memuat daftar ujian</option>';
             }
+            $tampil_dropdown_awal = ($is_jadwal_aktif || $ada_jadwal_remidial);
             ?>
 
             <?= form_open("auth/cek_login", array('id' => 'login')); ?>
@@ -451,7 +494,7 @@ if (!headers_sent()) {
 
                 <div class="input-group-custom">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                    <?= form_input($identity, '', 'required class="form-control" placeholder="Username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"'); ?>
+                    <?= form_input($identity, '', 'required class="form-control" id="identity" placeholder="Username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"'); ?>
                 </div>
 
                 <div class="input-group-custom">
@@ -463,13 +506,15 @@ if (!headers_sent()) {
                     </svg>
                 </div>
 
-                <!-- DROPDOWN MAPEL: tampil di mode Siswa (jika ada ujian aktif) -->
-                <div class="input-group-custom select-custom<?= $is_jadwal_aktif ? '' : ' hidden' ?>" id="mapel-wrapper">
+                <!-- DROPDOWN MAPEL: tampil di mode Siswa (jika ada ujian aktif atau remidial) -->
+                <div class="input-group-custom select-custom<?= $tampil_dropdown_awal ? '' : ' hidden' ?>" id="mapel-wrapper">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                    <select name="id_ujian" id="id_ujian" class="form-control"<?= $is_jadwal_aktif ? ' required' : '' ?>>
+                    <select name="id_ujian" id="id_ujian" class="form-control"<?= $tampil_dropdown_awal ? ' required' : '' ?>>
                         <?php if ($is_jadwal_aktif): ?>
                             <option value="" disabled selected>-- Pilih Mata Pelajaran --</option>
                             <?= $options_html; ?>
+                        <?php elseif ($ada_jadwal_remidial): ?>
+                            <option value="" disabled selected>-- Isi Username Dahulu --</option>
                         <?php else: ?>
                             <option value="" disabled selected>Belum Ada Ujian Aktif</option>
                         <?php endif; ?>
@@ -511,7 +556,8 @@ if (!headers_sent()) {
 <script>
 (function () {
     var currentRole = 'siswa';
-    var isJadwalAktifServer = <?= $is_jadwal_aktif ? 'true' : 'false'; ?>;
+    var isJadwalAktifServer = <?= $tampil_dropdown_awal ? 'true' : 'false'; ?>;
+    var defaultOptionsHtml = <?= json_encode($is_jadwal_aktif ? '<option value="" disabled selected>-- Pilih Mata Pelajaran --</option>' . $options_html : ($ada_jadwal_remidial ? '<option value="" disabled selected>-- Isi Username Dahulu --</option>' : '<option value="" disabled selected>Belum Ada Ujian Aktif</option>')); ?>;
     var baseUrl = '<?= base_url() ?>';
 
     function $(id) { return document.getElementById(id); }
@@ -529,9 +575,83 @@ if (!headers_sent()) {
         mapelWrap = $('mapel-wrapper'),
         mapelSel = $('id_ujian'),
         roleInput = $('role_akses'),
+        userInp = $('identity'),
         pass = $('password');
 
     function setBtnText() { btn.textContent = currentRole === 'siswa' ? 'Login Siswa' : 'Login'; }
+
+    // ===== Muat daftar jadwal khusus siswa berdasarkan username & password =====
+    var timerJadwal = null;
+    var lastUserChecked = '';
+    function muatJadwalSiswa() {
+        if (currentRole !== 'siswa') return;
+        var u = (userInp.value || '').trim();
+        var p = (pass.value || '').trim();
+        if (u === '') {
+            lastUserChecked = '';
+            mapelSel.innerHTML = defaultOptionsHtml;
+            return;
+        }
+        if (u === lastUserChecked) return;
+        lastUserChecked = u;
+
+        var prevVal = mapelSel.value;
+        mapelSel.innerHTML = '<option value="" disabled selected>Memuat jadwal...</option>';
+
+        // Sertakan token CSRF dari form login agar tidak diblokir CodeIgniter (403)
+        var payload = ['username=' + encodeURIComponent(u), 'password=' + encodeURIComponent(p)];
+        var hiddens = form.querySelectorAll('input[type="hidden"]');
+        for (var k = 0; k < hiddens.length; k++) {
+            if (hiddens[k].name && hiddens[k].name !== 'role_akses') {
+                payload.push(encodeURIComponent(hiddens[k].name) + '=' + encodeURIComponent(hiddens[k].value));
+            }
+        }
+
+        var xhrJ = new XMLHttpRequest();
+        xhrJ.open('POST', baseUrl + 'login/get_jadwal_siswa', true);
+        xhrJ.timeout = 8000;
+        xhrJ.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded; charset=UTF-8');
+        xhrJ.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        xhrJ.onload = function () {
+            if (xhrJ.status !== 200) {
+                lastUserChecked = '';
+                mapelSel.innerHTML = defaultOptionsHtml;
+                return;
+            }
+            try {
+                var list = JSON.parse(xhrJ.responseText);
+                if (Array.isArray(list) && list.length > 0) {
+                    var html = '<option value="" disabled' + (list.length > 1 ? ' selected' : '') + '>-- Pilih Mata Pelajaran --</option>';
+                    for (var i = 0; i < list.length; i++) {
+                        var idj = String(list[i].id_jadwal);
+                        var sel = (list.length === 1 || idj === prevVal) ? ' selected' : '';
+                        html += '<option value="' + esc(idj) + '"' + sel + '>' + esc(list[i].nama_mapel) + '</option>';
+                    }
+                    mapelSel.innerHTML = html;
+                    show(mapelWrap);
+                    mapelSel.setAttribute('required', 'required');
+                } else {
+                    mapelSel.innerHTML = '<option value="" disabled selected>Tidak ada jadwal ujian untuk siswa ini</option>';
+                }
+            } catch (e) {
+                lastUserChecked = '';
+                mapelSel.innerHTML = defaultOptionsHtml;
+            }
+        };
+        xhrJ.onerror = xhrJ.ontimeout = function () {
+            lastUserChecked = '';
+            mapelSel.innerHTML = defaultOptionsHtml;
+        };
+        xhrJ.send(payload.join('&'));
+    }
+
+    userInp.addEventListener('input', function () {
+        clearTimeout(timerJadwal);
+        timerJadwal = setTimeout(muatJadwalSiswa, 450);
+    });
+    userInp.addEventListener('change', muatJadwalSiswa);
+    userInp.addEventListener('blur', muatJadwalSiswa);
+    pass.addEventListener('focus', muatJadwalSiswa);
 
     // Ganti mode Admin <-> Siswa
     $('btn-switch-role').addEventListener('click', function (e) {

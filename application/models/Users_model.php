@@ -90,30 +90,41 @@ class Users_model extends CI_Model {
         return $this->db->get("master_mapel")->result();
     } 
 
-    public function getUserSiswaPage($id_tp, $id_smt, $offset, $limit, $search = null, $sort = null, $order = null) { 
+    public function getUserSiswaPage($id_tp, $id_smt, $offset, $limit, $search = null, $sort = null, $order = null, $id_kelas = null) { 
         $this->db->select("a.id_siswa, a.nis, a.foto, a.nama, a.jenis_kelamin, a.username, a.password, d.id_kelas, f.nama_kelas, (SELECT COUNT(id) FROM users WHERE users.username = a.username) AS aktif, (SELECT COUNT(login) FROM login_attempts WHERE login_attempts.login = a.username) AS reset");
         $this->db->from("master_siswa a");
         $this->db->limit($limit, $offset);
-        $this->db->join("kelas_siswa d", "d.id_siswa=a.id_siswa AND d.id_tp = " . $id_tp . " AND d.id_smt = " . $id_smt, "left");
+        $this->db->join("kelas_siswa d", "d.id_siswa=a.id_siswa AND d.id_tp = " . (int)$id_tp . " AND d.id_smt = " . (int)$id_smt, "left");
         $this->db->join("master_kelas f", "f.id_kelas=d.id_kelas", "left");
         $this->db->order_by("ISNULL(f.level_id), f.level_id ASC");
         $this->db->order_by("f.nama_kelas", "ASC");
         $this->db->order_by("a.nama", "ASC");
+        if (!empty($id_kelas)) { 
+            $this->db->where("d.id_kelas", $id_kelas);
+        } 
         if ($search != null) { 
+            $this->db->group_start();
             $this->db->like("a.nama", $search);
             $this->db->or_like("a.nis", $search);
             $this->db->or_like("a.nisn", $search);
+            $this->db->group_end();
         } 
         return $this->db->get()->result();
     } 
 
-    public function getUserSiswaTotalPage($search = null) { 
-        $this->db->select("id_siswa");
-        $this->db->from("master_siswa");
+    public function getUserSiswaTotalPage($search = null, $id_tp = null, $id_smt = null, $id_kelas = null) { 
+        $this->db->select("a.id_siswa");
+        $this->db->from("master_siswa a");
+        if (!empty($id_kelas)) { 
+            $this->db->join("kelas_siswa d", "d.id_siswa=a.id_siswa AND d.id_tp = " . (int)$id_tp . " AND d.id_smt = " . (int)$id_smt);
+            $this->db->where("d.id_kelas", $id_kelas);
+        } 
         if ($search != null) { 
-            $this->db->like("nama", $search);
-            $this->db->or_like("nis", $search);
-            $this->db->or_like("nisn", $search);
+            $this->db->group_start();
+            $this->db->like("a.nama", $search);
+            $this->db->or_like("a.nis", $search);
+            $this->db->or_like("a.nisn", $search);
+            $this->db->group_end();
         } 
         return $this->db->get()->num_rows();
     } 

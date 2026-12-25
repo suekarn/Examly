@@ -69,15 +69,34 @@
                     <hr>
                     <?php
                     if (isset($soals)) :
-                        //echo '<pre>';
-                        //$atas = array_slice($nilai, 0, 48, true);
-                        //$bawah = array_slice($nilai, 49, 48, true);
-                        //var_dump($nilai);
+                        if (isset($soals[1])) :
 
-                        //echo '<br>';
-                        //var_dump($soals);
-                        //echo '</pre>';
-                        if (isset($soals[1])) :?>
+                            // ===== AMBIL NAMA SISWA (benar/salah per soal) =====
+                            $idSiswa = [];
+                            foreach ($soals[1] as $s) {
+                                foreach (($s->jawaban_siswa ?? []) as $grup) {
+                                    foreach ($grup as $id => $huruf) {
+                                        $idSiswa[$id] = true;
+                                    }
+                                }
+                            }
+                            $namaSiswa = [];
+                            if ($idSiswa) {
+                                $CI =& get_instance();
+                                // Ganti 'master_siswa' dan 'nama' jika di database Anda berbeda
+                                $tblSiswa = 'master_siswa';
+                                $kolNama = 'nama';
+                                if ($CI->db->table_exists($tblSiswa) && $CI->db->field_exists($kolNama, $tblSiswa)) {
+                                    $rs = $CI->db->select('id_siswa, ' . $kolNama . ' AS nama')
+                                        ->where_in('id_siswa', array_keys($idSiswa))
+                                        ->get($tblSiswa)->result();
+                                    foreach ($rs as $r) {
+                                        $namaSiswa[$r->id_siswa] = $r->nama;
+                                    }
+                                }
+                            }
+                            // ===== END AMBIL NAMA SISWA =====
+                            ?>
                             <div class="card card-success col-md-12 p-0">
                                 <div class="card-header">
                                     <h3 class="card-title">Soal Pilihan Ganda</h3>
@@ -168,6 +187,49 @@
                                                                     </li>
                                                                 <?php endforeach; ?>
                                                             </ul>
+
+                                                            <?php
+                                                            // ===== DAFTAR SISWA BENAR & SALAH =====
+                                                            $kunci = strtolower($soal->jawaban ?? '');
+                                                            $benar = [];
+                                                            $salah = [];
+                                                            foreach ($opsis as $o) {
+                                                                foreach (($soal->jawaban_siswa['jawab_' . $o] ?? []) as $id => $huruf) {
+                                                                    $nm = $namaSiswa[$id] ?? ('ID ' . $id);
+                                                                    if ($o == $kunci) {
+                                                                        $benar[] = $nm;
+                                                                    } else {
+                                                                        $salah[] = $nm . ' (' . strtoupper($o) . ')';
+                                                                    }
+                                                                }
+                                                            }
+                                                            sort($benar);
+                                                            sort($salah);
+                                                            ?>
+                                                            <details class="mt-2">
+                                                                <summary class="text-success font-weight-bold">
+                                                                    Benar (<?= count($benar) ?>)
+                                                                </summary>
+                                                                <ol class="pl-3 mb-1 small">
+                                                                    <?php foreach ($benar as $n) : ?>
+                                                                        <li><?= htmlspecialchars($n) ?></li>
+                                                                    <?php endforeach; ?>
+                                                                    <?php if (!$benar) echo '<li class="list-unstyled">-</li>'; ?>
+                                                                </ol>
+                                                            </details>
+                                                            <details class="mt-1">
+                                                                <summary class="text-danger font-weight-bold">
+                                                                    Salah (<?= count($salah) ?>)
+                                                                </summary>
+                                                                <ol class="pl-3 mb-1 small">
+                                                                    <?php foreach ($salah as $n) : ?>
+                                                                        <li><?= htmlspecialchars($n) ?></li>
+                                                                    <?php endforeach; ?>
+                                                                    <?php if (!$salah) echo '<li class="list-unstyled">-</li>'; ?>
+                                                                </ol>
+                                                            </details>
+                                                            <?php // ===== END DAFTAR SISWA ===== ?>
+
                                                             <?php
                                                             if ($soal->status_kesukaran == 'mudah') {
                                                                 $warna = 'alert-default-success';
@@ -218,62 +280,7 @@
                             </div>
                         <?php endif;
                         if (isset($soals[2])) : ?>
-                            <!-- Todo analisis pg kompleks
-                            <div class="card card-success col-md-12 p-0">
-                                <div class="card-header">
-                                    <h3 class="card-title">Soal Pilihan Ganda Kompleks</h3>
-
-                                    <div class="card-tools">
-                                        <button type="button" class="btn btn-tool" data-card-widget="collapse">
-                                            <i class="fas fa-minus"></i>
-                                        </button>
-                                        <button type="button" class="btn btn-tool" data-card-widget="remove">
-                                            <i class="fas fa-times"></i>
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div class="card-body p-0">
-                                    <table class="table table-bordered">
-                                        <thead>
-                                        <tr>
-                                            <th class="text-center" style="width: 40px">NO.</th>
-                                            <th>SOAL</th>
-                                            <th colspan="2" class="text-center" style="width: 300px">ANALISA</th>
-                                        </tr>
-                                        </thead>
-                                        <tbody>
-                                        <?php
-                            $no = 1;
-                            foreach ($soals[2] as $soal) :
-                                $soal->opsi_a = @unserialize($soal->opsi_a ?? '');
-                                $soal->jawaban = @unserialize($soal->jawaban ?? '');
-                                ?>
-                                            <tr>
-                                                <td><?= $no ?></td>
-                                                <td>
-                                                    <?= $soal->soal ?>
-                                                    <br>
-                                                    <ol type="A">
-                                                        <?php foreach ($soal->opsi_a as $abc => $opsi) : ?>
-                                                            <li>
-                                                                <?= $opsi ?>
-                                                            </li>
-                                                        <?php endforeach; ?>
-                                                    </ol>
-                                                    <p>JAWABAN: <b><?= strtoupper(implode(", ", $soal->jawaban ?? [''])) ?></b></p>
-                                                </td>
-                                                <td style="width: 150px">
-                                                </td>
-                                                <td>
-                                                </td>
-                                            </tr>
-                                            <?php $no++; endforeach; ?>
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                            -->
+                            <!-- Todo analisis pg kompleks -->
                         <?php endif;
                         if (isset($soals[3])) :
                             foreach ($soals[3] as $soal) :
@@ -338,14 +345,11 @@
         ajaxcsrf();
 
         var opsiJadwal = $("#jadwal");
-        //var opsiKelas = $("#kelas");
         var opsiThn = $("#tahun");
         var opsiSmt = $("#smt");
 
         var selected = isSelected === 0 ? "selected='selected'" : "";
         opsiJadwal.prepend("<option value='' " + selected + ">Pilih Jadwal</option>");
-
-        //opsiKelas.prepend("<option value='' "+selected+">Pilih Kelas</option>");
 
         function loadSoal(jadwal, thn, smt) {
             var empty = jadwal === '';
@@ -373,7 +377,6 @@
         opsiJadwal.change(function () {
             console.log($(this).val());
             loadSoal($(this).val(), opsiThn.val(), opsiSmt.val())
-            //getDetailJadwal($(this).val(), opsiThn.val(), opsiSmt.val());
         });
 
         $('#kalkulasi').click(function () {
@@ -404,48 +407,5 @@
         opsiThn.select2({theme: 'bootstrap4'});
         opsiSmt.select2({theme: 'bootstrap4'});
         opsiJadwal.select2({theme: 'bootstrap4'});
-
-        /*
-        var donutData = {
-            labels: [
-                'A',
-                'B',
-                'C',
-                'D',
-                'E'
-            ],
-            datasets: [
-                {
-                    data: [20, 10, 5, 8, 2],
-                    backgroundColor: ['#dc3545', '#ffc107', '#28a745', '#17a2b8', '#007bff'],
-                }
-            ]
-        };
-
-        var pieChartCanvas = $('.pieChart').get(0).getContext('2d')
-        var pieData = donutData;
-        var pieOptions = {
-            maintainAspectRatio: false,
-            responsive: true,
-            legend: {display: false},
-            plugins: {
-                labels: {
-                    fontSize: 16,
-                    fontColor: '#FFFFFF',
-                    render: function (args) {
-                        return args.label;// + ' ' + args.percentage + '%';
-                    },
-                    //position: 'outside'
-                }
-            },
-        };
-        //Create pie or douhnut chart
-        // You can switch between pie and douhnut using the method below.
-        var pieChart = new Chart(pieChartCanvas, {
-            type: 'pie',
-            data: pieData,
-            options: pieOptions
-        });
-        */
     });
 </script>

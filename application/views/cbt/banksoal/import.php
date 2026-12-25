@@ -555,6 +555,114 @@
         });
     }
 
+    // ===== Dukungan file Word hasil ekspor Examly (HTML dibungkus altChunk / .mht) =====
+    // File ekspor Examly isinya HTML yang "dititipkan" di word/afchunk.mht. Mammoth tidak
+    // bisa membaca altChunk, sehingga hasilnya kosong. Fungsi di bawah mengambil HTML itu
+    // langsung dari dalam file .docx supaya tabel soalnya tetap terbaca.
+    function decodeQuotedPrintableToBytes(str) {
+        str = str.replace(/=\r?\n/g, '');
+        var bytes = [];
+        for (var i = 0; i < str.length; i++) {
+            var ch = str.charAt(i);
+            if (ch === '=' && /^[0-9A-Fa-f]{2}$/.test(str.substr(i + 1, 2))) {
+                bytes.push(parseInt(str.substr(i + 1, 2), 16));
+                i += 2;
+            } else {
+                var code = str.charCodeAt(i);
+                if (code < 128) {
+                    bytes.push(code);
+                } else {
+                    new TextEncoder().encode(ch).forEach(function (b) { bytes.push(b); });
+                }
+            }
+        }
+        return new Uint8Array(bytes);
+    }
+
+    function mhtToHtml(text) {
+        // Bukan MIME (HTML biasa): pakai apa adanya
+        if (!/^\s*(MIME-Version|Content-Type)\s*:/i.test(text)) return text;
+
+        var headEnd = text.search(/\r?\n\r?\n/);
+        var topHeader = headEnd === -1 ? text : text.substring(0, headEnd);
+        var bm = topHeader.match(/boundary="?([^"\r\n;]+)"?/i);
+        var parts = [];
+        if (bm) {
+            parts = text.split('--' + bm[1]);
+        } else {
+            parts = [text];
+        }
+        for (var i = 0; i < parts.length; i++) {
+            var part = parts[i];
+            var he = part.search(/\r?\n\r?\n/);
+            if (he === -1) continue;
+            var header = part.substring(0, he);
+            var body = part.substring(he).replace(/^\r?\n\r?\n/, '');
+            if (!/Content-Type:\s*text\/html/i.test(header)) continue;
+
+            var charset = (header.match(/charset="?([\w-]+)"?/i) || [null, 'utf-8'])[1];
+            var enc = (header.match(/Content-Transfer-Encoding:\s*([\w-]+)/i) || [null, '7bit'])[1].toLowerCase();
+            var bytes;
+            if (enc === 'quoted-printable') {
+                bytes = decodeQuotedPrintableToBytes(body);
+            } else if (enc === 'base64') {
+                var bin = atob(body.replace(/\s+/g, ''));
+                bytes = new Uint8Array(bin.length);
+                for (var k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+            } else {
+                bytes = new TextEncoder().encode(body);
+            }
+            try {
+                return new TextDecoder(charset).decode(bytes);
+            } catch (e) {
+                return new TextDecoder('utf-8').decode(bytes);
+            }
+        }
+        return null;
+    }
+
+    // Kembalikan HTML bersih dari altChunk, atau null kalau file ini bukan jenis altChunk
+    async function extractAltChunkHtml(arrayBuffer) {
+        if (typeof JSZip === 'undefined') return null;
+        var zip = await JSZip.loadAsync(arrayBuffer);
+        var docEntry = zip.file('word/document.xml');
+        if (!docEntry) return null;
+        var xml = await docEntry.async('string');
+        // Hanya kalau memang ada altChunk dan tidak ada tabel Word asli
+        if (xml.indexOf('altChunk') === -1 || xml.indexOf('<w:tbl>') !== -1) return null;
+
+        var relsEntry = zip.file('word/_rels/document.xml.rels');
+        if (!relsEntry) return null;
+        var rels = await relsEntry.async('string');
+        var chunkPaths = [];
+        var re = /<Relationship\b[^>]*>/g, m;
+        while ((m = re.exec(rels)) !== null) {
+            if (!/relationships\/aFChunk"/.test(m[0])) continue;
+            var t = (m[0].match(/Target="([^"]+)"/) || [])[1];
+            if (!t) continue;
+            chunkPaths.push(t.charAt(0) === '/' ? t.substring(1) : 'word/' + t);
+        }
+
+        var out = '';
+        for (var i = 0; i < chunkPaths.length; i++) {
+            var entry = zip.file(chunkPaths[i]);
+            if (!entry) continue;
+            var raw = await entry.async('string');
+            var html = mhtToHtml(raw);
+            if (!html) continue;
+
+            var parsed = new DOMParser().parseFromString(html, 'text/html');
+            parsed.querySelectorAll('script,style,link,meta,iframe,object,embed,title').forEach(function (n) { n.remove(); });
+            parsed.querySelectorAll('*').forEach(function (n) {
+                Array.from(n.attributes).forEach(function (a) {
+                    if (/^on/i.test(a.name)) n.removeAttribute(a.name);
+                });
+            });
+            out += parsed.body.innerHTML;
+        }
+        return out.trim() === '' ? null : out;
+    }
+
     // Baca SATU file Word -> kembalikan HTML hasil konversi (equation, tabel kode HTML sudah dirapikan)
     function convertOneDocx(file) {
         return new Promise(function (resolve, reject) {
@@ -568,23 +676,32 @@
             reader.onloadend = async function () {
                 try {
                     var arrayBuffer = reader.result;
-
-                    // Hanya DOCX yang mempunyai XML OMML. File .doc lama langsung ke Mammoth.
                     var ext = (file.name || '').split('.').pop().toLowerCase();
+                    var htmlValue = null;
+
+                    // File ekspor Examly (HTML dibungkus altChunk) tidak bisa dibaca Mammoth,
+                    // jadi HTML-nya diambil langsung dari dalam file.
                     if (ext === 'docx') {
-                        arrayBuffer = await prepareDocxEquationTokens(arrayBuffer);
+                        htmlValue = await extractAltChunkHtml(arrayBuffer);
                     }
 
-                    var resultObject = await mammoth.convertToHtml({arrayBuffer: arrayBuffer}, options);
-                    if (!resultObject || !resultObject.value) {
-                        throw new Error("Dokumen Word tidak menghasilkan isi yang dapat dibaca.");
-                    }
+                    if (htmlValue === null) {
+                        // Hanya DOCX yang mempunyai XML OMML. File .doc lama langsung ke Mammoth.
+                        if (ext === 'docx') {
+                            arrayBuffer = await prepareDocxEquationTokens(arrayBuffer);
+                        }
 
-                    // Kembalikan Equation Word yang sebelumnya ditahan sebagai token.
-                    resultObject.value = replaceEquationTokens(resultObject.value);
+                        var resultObject = await mammoth.convertToHtml({arrayBuffer: arrayBuffer}, options);
+                        if (!resultObject || !resultObject.value) {
+                            throw new Error("Dokumen Word tidak menghasilkan isi yang dapat dibaca.");
+                        }
+
+                        // Kembalikan Equation Word yang sebelumnya ditahan sebagai token.
+                        htmlValue = replaceEquationTokens(resultObject.value);
+                    }
 
                     var equationPreview = document.createElement('div');
-                    equationPreview.innerHTML = resultObject.value;
+                    equationPreview.innerHTML = htmlValue;
                     renderLatexTextNodes(equationPreview);
                     unescapeHtmlTables(equationPreview);
                     resolve(equationPreview.innerHTML);

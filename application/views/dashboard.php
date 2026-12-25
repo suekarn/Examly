@@ -3,8 +3,6 @@
 defined('BASEPATH') OR exit('No direct script access allowed');
 ?>
 
-<link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/fontawesome-free/css/all.min.css">
-
 <style>
     /* ==========================================================================
        OVERRIDE TEMA UTAMA: MODERN CBT LIGHT THEME (SESUAI GAMBAR)
@@ -323,12 +321,11 @@ defined('BASEPATH') OR exit('No direct script access allowed');
        PREMIUM UI — tampilan real / glossy (override, tidak mengubah ID & logika)
        ========================================================================== */
     .content-wrapper.bg-custom-theme {
-        background:
-            radial-gradient(1100px 480px at 8% -8%, rgba(56,189,248,.20), transparent 62%),
-            radial-gradient(900px 420px at 100% 0%, rgba(20,184,166,.15), transparent 58%),
-            radial-gradient(800px 500px at 50% 110%, rgba(99,102,241,.10), transparent 60%),
-            #eef3f9 !important;
+        /* HEMAT CPU: latar datar. Tiga radial-gradient layar penuh ikut digambar ulang
+           setiap kali sidebar dibuka/ditutup atau isi halaman bergeser. */
+        background: #eef3f9 !important;
     }
+
     @keyframes dsRise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
     @keyframes dsPulse { 0% { box-shadow: 0 0 0 0 rgba(255,255,255,.75); } 70% { box-shadow: 0 0 0 7px rgba(255,255,255,0); } 100% { box-shadow: 0 0 0 0 rgba(255,255,255,0); } }
     @keyframes dsFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
@@ -342,32 +339,21 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         padding: 22px 26px !important;
         min-height: 156px;
         isolation: isolate;
-        box-shadow:
-            0 22px 36px -16px var(--glow),
-            0 6px 12px -6px rgba(15,23,42,.18),
-            inset 0 1.5px 0 rgba(255,255,255,.45),
-            inset 0 -4px 10px rgba(0,0,0,.10) !important;
-        transition: transform .28s cubic-bezier(.2,.8,.2,1), box-shadow .28s ease !important;
-        animation: dsRise .7s cubic-bezier(.2,.8,.2,1) backwards;
+        box-shadow: 0 12px 20px -14px var(--glow), inset 0 1.5px 0 rgba(255,255,255,.45) !important;
+        transition: transform .2s ease !important;
     }
-    .col-lg-custom-4:nth-child(2) .card-stat-custom { animation-delay: .08s; }
-    .col-lg-custom-4:nth-child(3) .card-stat-custom { animation-delay: .16s; }
-    .col-lg-custom-4:nth-child(4) .card-stat-custom { animation-delay: .24s; }
     .card-stat-custom:hover {
-        transform: translateY(-5px) !important;
-        box-shadow: 0 30px 44px -16px var(--glow), 0 8px 16px -6px rgba(15,23,42,.22), inset 0 1.5px 0 rgba(255,255,255,.55), inset 0 -4px 10px rgba(0,0,0,.10) !important;
+        transform: translateY(-3px) !important;
+        box-shadow: 0 16px 24px -14px var(--glow), inset 0 1.5px 0 rgba(255,255,255,.55) !important;
     }
     .card-stat-custom::before {
         content: ''; position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit;
-        background:
-            linear-gradient(158deg, rgba(255,255,255,.34) 0%, rgba(255,255,255,.08) 38%, rgba(255,255,255,0) 60%),
-            repeating-linear-gradient(135deg, rgba(255,255,255,.05) 0 2px, transparent 2px 9px);
+        background: linear-gradient(158deg, rgba(255,255,255,.34) 0%, rgba(255,255,255,.08) 38%, rgba(255,255,255,0) 60%);
     }
     .card-stat-custom::after {
         content: ''; position: absolute; z-index: 0; pointer-events: none;
         right: -46px; bottom: -70px; width: 200px; height: 200px; border-radius: 50%;
         background: radial-gradient(circle at 30% 30%, rgba(255,255,255,.26), rgba(255,255,255,0) 68%);
-        box-shadow: inset 0 0 0 1px rgba(255,255,255,.14);
     }
     .card-stat-custom .stat-title, .card-stat-custom .stat-value, .card-stat-custom .stat-desc,
     .card-stat-custom .gauge-score-container, .card-stat-custom .card-bottom-progress { position: relative; z-index: 2; }
@@ -377,17 +363,16 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     }
     .card-stat-custom .stat-value {
         font-size: 40px; letter-spacing: -1px; font-variant-numeric: tabular-nums;
-        text-shadow: 0 3px 8px rgba(0,0,0,.20);
     }
     .card-stat-custom .stat-value-sub { font-size: 19px !important; letter-spacing: 0; text-shadow: none; }
-    .card-stat-custom .stat-desc { font-size: 12.5px; opacity: .92; text-shadow: 0 1px 2px rgba(0,0,0,.12); }
+    .card-stat-custom .stat-desc { font-size: 12.5px; opacity: .92; }
 
     .bg-card-orange { background: linear-gradient(135deg, #ffa05c 0%, #ff6a3a 48%, #e8431c 100%) !important; --glow: rgba(240,90,40,.60); }
     .bg-card-blue   { background: linear-gradient(135deg, #38a8ff 0%, #2563eb 50%, #3a2fb8 100%) !important; --glow: rgba(37,99,235,.60); }
     .bg-card-green  { background: linear-gradient(135deg, #34e0a1 0%, #0fae8c 50%, #0b7a6c 100%) !important; --glow: rgba(15,174,140,.58); }
     .bg-card-amber  { background: linear-gradient(135deg, #ffd35a 0%, #f5a31a 50%, #dc7f08 100%) !important; --glow: rgba(235,150,15,.60); }
 
-    .live-dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; display: inline-block; animation: dsPulse 1.8s infinite; flex: 0 0 auto; }
+    .live-dot { width: 9px; height: 9px; border-radius: 50%; background: #fff; display: inline-block; animation: none; flex: 0 0 auto; }
 
     /* ubin ikon kaca */
     .card-stat-custom .stat-icon-bg, .card-stat-custom .sparkline-wave-bg {
@@ -396,33 +381,31 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         display: flex; align-items: center; justify-content: center;
         background: linear-gradient(150deg, rgba(255,255,255,.46), rgba(255,255,255,.12));
         border: 1px solid rgba(255,255,255,.55);
-        box-shadow: inset 0 1.5px 0 rgba(255,255,255,.6), inset 0 -6px 12px rgba(0,0,0,.08), 0 12px 22px rgba(0,0,0,.20);
-        -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-        transition: transform .3s ease;
+        box-shadow: inset 0 1.5px 0 rgba(255,255,255,.6), 0 6px 12px rgba(0,0,0,.15);
+        transition: transform .2s ease;
     }
     .card-stat-custom:hover .stat-icon-bg, .card-stat-custom:hover .sparkline-wave-bg { transform: translateY(-50%) scale(1.07) rotate(-3deg); }
-    .ds-ico { width: 48px; height: 48px; filter: drop-shadow(0 4px 5px rgba(0,0,0,.30)); }
-    .ds-seal-inline { width: 26px; height: 26px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.30)); }
+    /* HEMAT CPU: tanpa filter: drop-shadow pada ikon (tiap filter membuat lapisan render sendiri) */
+    .ds-ico { width: 48px; height: 48px; }
+    .ds-seal-inline { width: 26px; height: 26px; }
 
     /* cincin persen (Siswa Aktif) */
     .ring-card {
         --p: 0; position: absolute; z-index: 2; right: 24px; top: 50%; transform: translateY(-50%);
         width: 82px; height: 82px; display: flex; align-items: center; justify-content: center;
-        font-weight: 800; font-size: 16px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.25);
+        font-weight: 800; font-size: 16px; color: #fff;
     }
     .ring-card::before {
         content: ''; position: absolute; inset: 0; border-radius: 50%;
         background: conic-gradient(from 0deg, #ffffff calc(var(--p) * 1%), rgba(255,255,255,.22) 0);
         -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px));
                 mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px));
-        filter: drop-shadow(0 0 7px rgba(255,255,255,.65));
-        transition: background .5s ease;
     }
     .ring-card::after {
         content: ''; position: absolute; inset: 11px; border-radius: 50%;
         background: linear-gradient(150deg, rgba(255,255,255,.30), rgba(255,255,255,.08));
         border: 1px solid rgba(255,255,255,.35);
-        box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 6px 14px rgba(0,0,0,.18);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.5);
     }
     .ring-card > span { position: relative; z-index: 1; }
 
@@ -436,7 +419,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         background: linear-gradient(90deg, #ffffff, #d5fff0);
         background-image: repeating-linear-gradient(115deg, rgba(16,185,129,.22) 0 7px, transparent 7px 14px), linear-gradient(90deg, #ffffff, #d5fff0);
         background-size: 28px 100%, 100% 100%;
-        animation: dsStripe 1.2s linear infinite;
+        animation: none;
         box-shadow: 0 0 10px rgba(255,255,255,.85);
     }
 
@@ -446,21 +429,39 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .gauge-premium .g-track { fill: none; stroke: rgba(0,0,0,.18); stroke-width: 11; stroke-linecap: round; }
     .gauge-premium .g-arc {
         fill: none; stroke: url(#ds-gaugeGrad); stroke-width: 11; stroke-linecap: round;
-        stroke-dasharray: 150.8; stroke-dashoffset: 150.8; transition: stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1);
-        filter: drop-shadow(0 0 5px rgba(255,255,255,.8));
+        stroke-dasharray: 150.8; stroke-dashoffset: 150.8; transition: stroke-dashoffset .5s ease;
     }
     .gauge-premium .g-ticks { fill: none; stroke: rgba(255,255,255,.7); stroke-width: 1.1; stroke-linecap: round; }
     .gauge-premium .gauge-text {
         position: absolute; left: 0; right: 0; bottom: 4px; font-size: 26px; font-weight: 800; line-height: 1;
-        text-shadow: 0 2px 5px rgba(0,0,0,.25);
     }
     .gauge-premium .gauge-text .gauge-label { font-size: 7.5px; letter-spacing: .8px; margin-top: 4px; opacity: .9; }
+
+    /* ===== FIX: teks tertimpa ubin ikon (kartu sempit) =====
+       Ikon dibuat lebih kecil + teks diberi batas lebar agar tidak lewat di bawah ikon */
+    .card-stat-custom { padding: 20px 18px 20px 22px !important; }
+    .card-stat-custom .stat-icon-bg, .card-stat-custom .sparkline-wave-bg {
+        width: 60px; height: 60px; border-radius: 18px; right: 16px;
+    }
+    .ds-ico { width: 38px; height: 38px; }
+    .ring-card { width: 66px; height: 66px; right: 16px; font-size: 13px; }
+    .ring-card::after { inset: 9px; }
+    .card-stat-custom .stat-title,
+    .card-stat-custom .stat-desc { max-width: calc(100% - 82px); }
+    .card-stat-custom .stat-value { font-size: 34px; white-space: nowrap; }
+    .card-stat-custom .stat-value-sub { font-size: 16px !important; }
+    .card-bottom-progress { width: calc(100% - 82px); }
+    .gauge-premium { width: 112px; height: 66px; }
+    .gauge-premium .gauge-text { font-size: 22px; }
+    .gauge-premium .gauge-text .gauge-label { font-size: 6.5px; letter-spacing: .5px; }
+    @media (max-width: 991.98px) {
+        .card-stat-custom { padding: 20px 24px !important; }
+    }
 
     /* kartu tabel */
     .main-table-card {
         border: 1px solid rgba(203,213,225,.55) !important; border-radius: 22px !important;
-        box-shadow: 0 24px 40px -22px rgba(15,23,42,.30), 0 4px 10px -4px rgba(15,23,42,.08), inset 0 1px 0 #fff !important;
-        animation: dsRise .8s .3s cubic-bezier(.2,.8,.2,1) backwards;
+        box-shadow: 0 8px 18px -12px rgba(15,23,42,.25) !important;
     }
     #wadah-tabel-live table th {
         background: linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%) !important;
@@ -489,7 +490,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .banner-modal .banner-body { position: relative; padding: 40px 34px 36px !important; }
     .banner-orb {
         width: 116px; height: 116px; margin: 0 auto 18px; border-radius: 50%; position: relative;
-        display: flex; align-items: center; justify-content: center; animation: dsFloat 4s ease-in-out infinite;
+        display: flex; align-items: center; justify-content: center; animation: none;
         background: radial-gradient(circle at 32% 26%, rgba(255,255,255,.55), rgba(255,255,255,.14) 62%);
         border: 1px solid rgba(255,255,255,.55);
         box-shadow: inset 0 2px 0 rgba(255,255,255,.6), inset 0 -10px 18px rgba(30,58,138,.35), 0 18px 34px rgba(5,12,45,.55), 0 0 0 10px rgba(255,255,255,.07), 0 0 0 22px rgba(255,255,255,.04);
@@ -524,7 +525,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     .btn-banner-action::after {
         content: ''; position: absolute; top: 0; bottom: 0; width: 40%; left: 0;
         background: linear-gradient(90deg, transparent, rgba(255,255,255,.55), transparent);
-        animation: dsShine 3.2s infinite; pointer-events: none;
+        animation: none; pointer-events: none;
     }
     .btn-banner-action svg { width: 18px; height: 18px; }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
@@ -537,29 +538,6 @@ defined('BASEPATH') OR exit('No direct script access allowed');
 <!-- Sprite ikon premium dashboard -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="ds-blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bfdbfe"/><stop offset=".5" stop-color="#3b82f6"/><stop offset="1" stop-color="#1e3a8a"/></linearGradient><linearGradient id="ds-sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0f2fe"/><stop offset=".5" stop-color="#38bdf8"/><stop offset="1" stop-color="#075985"/></linearGradient><linearGradient id="ds-teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#99f6e4"/><stop offset=".5" stop-color="#14b8a6"/><stop offset="1" stop-color="#115e59"/></linearGradient><linearGradient id="ds-green" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bbf7d0"/><stop offset=".5" stop-color="#22c55e"/><stop offset="1" stop-color="#14532d"/></linearGradient><linearGradient id="ds-red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fecaca"/><stop offset=".5" stop-color="#ef4444"/><stop offset="1" stop-color="#7f1d1d"/></linearGradient><linearGradient id="ds-orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fed7aa"/><stop offset=".5" stop-color="#f97316"/><stop offset="1" stop-color="#9a3412"/></linearGradient><linearGradient id="ds-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fef08a"/><stop offset=".5" stop-color="#f59e0b"/><stop offset="1" stop-color="#b45309"/></linearGradient><linearGradient id="ds-purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset=".5" stop-color="#a855f7"/><stop offset="1" stop-color="#581c87"/></linearGradient><linearGradient id="ds-pink" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbcfe8"/><stop offset=".5" stop-color="#ec4899"/><stop offset="1" stop-color="#831843"/></linearGradient><linearGradient id="ds-brown" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fcd9b6"/><stop offset=".5" stop-color="#b45309"/><stop offset="1" stop-color="#451a03"/></linearGradient><linearGradient id="ds-slate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e2e8f0"/><stop offset=".5" stop-color="#94a3b8"/><stop offset="1" stop-color="#334155"/></linearGradient><linearGradient id="ds-dark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#64748b"/><stop offset=".5" stop-color="#1e293b"/><stop offset="1" stop-color="#020617"/></linearGradient><linearGradient id="ds-white" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#f1f5f9"/><stop offset="1" stop-color="#cbd5e1"/></linearGradient><linearGradient id="ds-silver" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#cbd5e1"/><stop offset="1" stop-color="#64748b"/></linearGradient><linearGradient id="ds-skin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe8cc"/><stop offset=".5" stop-color="#f4b97a"/><stop offset="1" stop-color="#9a5b25"/></linearGradient><linearGradient id="ds-screen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#38bdf8"/><stop offset=".5" stop-color="#2563eb"/><stop offset="1" stop-color="#1e1b4b"/></linearGradient><linearGradient id="ds-greenb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22c55e"/><stop offset=".5" stop-color="#166534"/><stop offset="1" stop-color="#052e16"/></linearGradient><linearGradient id="ds-hair" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#78350f"/><stop offset=".5" stop-color="#451a03"/><stop offset="1" stop-color="#1c0a00"/></linearGradient></defs><symbol id="ds-users3" viewBox="0 0 32 32"><path d="M0.6 27.5c0-4.6 3.3-7 7.6-7s7.6 2.4 7.6 7z" fill="url(#ds-teal)" stroke="#115e59" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><circle cx="8.2" cy="11.2" r="3.5" fill="url(#ds-skin)" stroke="#9a5b25" stroke-opacity=".5" stroke-width=".8"/><path d="M4.3999999999999995 11.0a3.8 3.8 0 0 1 7.6 0c-1.75-2.10-4.20-3.15-3.80-3.15s-2.75 .3-3.80 3.15z" fill="url(#ds-hair)" stroke="#1c0a00" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><path d="M16.2 27.5c0-4.6 3.3-7 7.6-7s7.6 2.4 7.6 7z" fill="url(#ds-gold)" stroke="#b45309" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><circle cx="23.8" cy="11.2" r="3.5" fill="url(#ds-skin)" stroke="#9a5b25" stroke-opacity=".5" stroke-width=".8"/><path d="M20.0 11.0a3.8 3.8 0 0 1 7.6 0c-1.75-2.10-4.20-3.15-3.80-3.15s-2.75 .3-3.80 3.15z" fill="url(#ds-hair)" stroke="#1c0a00" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><path d="M5.2 31c0-6.2 4.6-9.6 10.8-9.6S26.8 24.8 26.8 31z" fill="url(#ds-blue)" stroke="#1e3a8a" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><circle cx="16" cy="12.6" r="4.9" fill="url(#ds-skin)" stroke="#9a5b25" stroke-opacity=".5" stroke-width=".8"/><path d="M10.799999999999999 12.4a5.2 5.2 0 0 1 10.4 0c-2.45-2.94-5.88-4.41-5.20-4.41s-3.73 .3-5.20 4.41z" fill="url(#ds-hair)" stroke="#1c0a00" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/></symbol><symbol id="ds-seal" viewBox="0 0 32 32"><circle cx="16" cy="16" r="11.6" fill="none" stroke="#14532d" stroke-opacity=".5" stroke-width="4.6" stroke-dasharray="3.50 1.70" stroke-dashoffset="-0.85"/><circle cx="16" cy="16" r="11.6" fill="none" stroke="url(#ds-green)" stroke-width="3.6" stroke-dasharray="2.60 2.60" stroke-dashoffset="-1.30"/><circle cx="16" cy="16" r="9.2" fill="url(#ds-green)" stroke="#14532d" stroke-opacity=".5" stroke-width=".8"/><circle cx="16" cy="16" r="1" fill="url(#ds-dark)" stroke="#020617" stroke-opacity=".5" stroke-width=".8"/><circle cx="16" cy="16" r="9.6" fill="url(#ds-green)" stroke="#14532d" stroke-opacity=".5" stroke-width=".8"/><circle cx="16" cy="16" r="9.6" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1"/><path d="M7.5 14a9 9 0 0 1 17 0c-5-2.6-12-2.6-17 0z" fill="#fff" fill-opacity="0.3"/><path d="M11.2 16.4l3.4 3.5 6.4-7.4" fill="none" stroke="#ffffff" stroke-opacity="1" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="ds-check" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13.2" fill="url(#ds-green)" stroke="#14532d" stroke-opacity=".5" stroke-width=".8"/><circle cx="16" cy="16" r="13.2" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="1"/><path d="M4.8 14.5a11.4 11.4 0 0 1 22.4 0c-6.5-3.2-15.9-3.2-22.4 0z" fill="#fff" fill-opacity="0.28"/><path d="M9.5 16.6l4.4 4.5 8.6-9.6" fill="none" stroke="#ffffff" stroke-opacity="1" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="ds-chart" viewBox="0 0 32 32"><rect x="2.5" y="3.5" width="27" height="25" rx="3.4" fill="url(#ds-white)" stroke="#cbd5e1" stroke-opacity=".5" stroke-width=".8"/><path d="M6.500 24.500h19" fill="none" stroke="#cbd5e1" stroke-opacity="1" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/><rect x="6" y="19" width="3.8" height="5.5" rx="0.8" fill="url(#ds-sky)" stroke="#075985" stroke-opacity=".5" stroke-width=".8"/><rect x="11.5" y="15" width="3.8" height="9.5" rx="0.8" fill="url(#ds-blue)" stroke="#1e3a8a" stroke-opacity=".5" stroke-width=".8"/><rect x="17" y="17.5" width="3.8" height="7" rx="0.8" fill="url(#ds-sky)" stroke="#075985" stroke-opacity=".5" stroke-width=".8"/><rect x="22.5" y="12" width="3.8" height="12.5" rx="0.8" fill="url(#ds-blue)" stroke="#1e3a8a" stroke-opacity=".5" stroke-width=".8"/><path d="M7.900 15.500l5.500-4.500 5.500 3 5.200-6.500" fill="none" stroke="#ef4444" stroke-opacity="1" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.9" cy="15.5" r="1.4" fill="url(#ds-red)" stroke="#7f1d1d" stroke-opacity=".5" stroke-width=".8"/><circle cx="13.4" cy="11" r="1.4" fill="url(#ds-red)" stroke="#7f1d1d" stroke-opacity=".5" stroke-width=".8"/><circle cx="18.9" cy="14" r="1.4" fill="url(#ds-red)" stroke="#7f1d1d" stroke-opacity=".5" stroke-width=".8"/><circle cx="24.1" cy="7.5" r="1.4" fill="url(#ds-red)" stroke="#7f1d1d" stroke-opacity=".5" stroke-width=".8"/></symbol><symbol id="ds-school" viewBox="0 0 32 32"><path d="M1.8 13.6L16 4l14.2 9.6z" fill="url(#ds-brown)" stroke="#451a03" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><rect x="4" y="13.6" width="24" height="15.2" rx="0.8" fill="url(#ds-orange)" stroke="#9a3412" stroke-opacity=".5" stroke-width=".8"/><rect x="13.4" y="19.2" width="5.2" height="9.6" rx="1" fill="url(#ds-brown)" stroke="#451a03" stroke-opacity=".5" stroke-width=".8"/><rect x="6.6" y="16.4" width="4.2" height="4.2" rx="0.6" fill="url(#ds-sky)" stroke="#075985" stroke-opacity=".5" stroke-width=".8"/><rect x="21.2" y="16.4" width="4.2" height="4.2" rx="0.6" fill="url(#ds-sky)" stroke="#075985" stroke-opacity=".5" stroke-width=".8"/><circle cx="16" cy="9.8" r="2" fill="url(#ds-white)" stroke="#cbd5e1" stroke-opacity=".5" stroke-width=".8"/><path d="M16 4V1.6" fill="none" stroke="#b45309" stroke-opacity="1" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 1.6l4 1.2-4 1.2z" fill="#ef4444" fill-opacity="1"/></symbol><symbol id="ds-hourglass" viewBox="0 0 32 32"><rect x="5.5" y="2.5" width="21" height="3.2" rx="1.4" fill="url(#ds-brown)" stroke="#451a03" stroke-opacity=".5" stroke-width=".8"/><rect x="5.5" y="26.3" width="21" height="3.2" rx="1.4" fill="url(#ds-brown)" stroke="#451a03" stroke-opacity=".5" stroke-width=".8"/><path d="M8.5 5.7h15c0 5-5 7-7.5 10.3 2.5 3.300 7.5 5.300 7.500 10.300h-15c0-5 5-7 7.500-10.300C13.500 12.700 8.500 10.700 8.500 5.700z" fill="url(#ds-white)" stroke="#cbd5e1" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><path d="M11 7.2h10c-.4 3-2.8 4.4-5 5.6-2.2-1.2-4.6-2.6-5-5.6z" fill="url(#ds-gold)" stroke="#b45309" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><path d="M9.8 25.8c.8-3.6 3.6-5.2 6.200-5.200s5.400 1.600 6.200 5.200z" fill="url(#ds-gold)" stroke="#b45309" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><path d="M16 13v7.500" fill="none" stroke="#f59e0b" stroke-opacity="1" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="ds-userclock" viewBox="0 0 32 32"><path d="M2 27c0-5 4-8 9-8s9 3 9 8z" fill="url(#ds-blue)" stroke="#1e3a8a" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><circle cx="11" cy="9.2" r="4.3" fill="url(#ds-skin)" stroke="#9a5b25" stroke-opacity=".5" stroke-width=".8"/><path d="M6.4 9.0a4.6 4.6 0 0 1 9.2 0c-2.15-2.58-5.16-3.87-4.60-3.87s-3.31 .3-4.60 3.87z" fill="url(#ds-hair)" stroke="#1c0a00" stroke-opacity=".5" stroke-width=".8" stroke-linejoin="round"/><circle cx="23.3" cy="22.8" r="7.2" fill="url(#ds-silver)" stroke="#64748b" stroke-opacity=".5" stroke-width=".8"/><circle cx="23.3" cy="22.8" r="5.76" fill="url(#ds-white)" stroke="#334155" stroke-opacity=".35" stroke-width=".7"/><path d="M23.30 17.84L23.30 19.14" stroke="#334155" stroke-width="1.1" stroke-linecap="round"/><path d="M25.78 18.50L25.48 19.02" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M27.60 20.32L27.08 20.62" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M28.26 22.80L26.96 22.80" stroke="#334155" stroke-width="1.1" stroke-linecap="round"/><path d="M27.60 25.28L27.08 24.98" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M25.78 27.10L25.48 26.58" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M23.30 27.76L23.30 26.46" stroke="#334155" stroke-width="1.1" stroke-linecap="round"/><path d="M20.82 27.10L21.12 26.58" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M19.00 25.28L19.52 24.98" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M18.34 22.80L19.64 22.80" stroke="#334155" stroke-width="1.1" stroke-linecap="round"/><path d="M19.00 20.32L19.52 20.62" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M20.82 18.50L21.12 19.02" stroke="#334155" stroke-width="0.7" stroke-linecap="round"/><path d="M23.3 22.8V19.20" fill="none" stroke="#1e293b" stroke-opacity="1" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M23.3 22.8l2.59 1.44" fill="none" stroke="#1e293b" stroke-opacity="1" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23.3" cy="22.8" r="1.3" fill="#ef4444"/></symbol></svg>
 
-<!-- HTML STRUKTUR: POP-UP BANNER SELAMAT DATANG -->
-<div class="modal fade banner-modal" id="welcomePromoModal" tabindex="-1" role="dialog" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-md" role="document">
-        <div class="modal-content">
-            <button type="button" class="close-banner" data-dismiss="modal" aria-label="Close">
-                <span aria-hidden="true">&times;</span>
-            </button>
-            <div class="modal-body banner-body">
-                <div class="banner-orb"><svg class="" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#ds-school"/></svg></div>
-                <div class="banner-badge"><span class="live-dot"></span>INFO LIVE STATUS</div>
-                <h3 class="banner-title">Selamat Datang</h3>
-                <div class="banner-sub">SD Negeri 14 Sungai Kunyit</div>
-                <p class="banner-desc">Sistem pemantauan ujian terintegrasi sedang berjalan. Semua pergerakan nilai, durasi, dan status siswa diperbarui secara real-time.</p>
-                <div class="banner-chips">
-                    <span class="banner-chip"><svg class="" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#ds-chart"/></svg>Nilai</span>
-                    <span class="banner-chip"><svg class="" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#ds-hourglass"/></svg>Durasi</span>
-                    <span class="banner-chip"><svg class="" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><use href="#ds-userclock"/></svg>Status Siswa</span>
-                </div>
-                <button type="button" class="btn btn-banner-action" data-dismiss="modal">Masuk Dashboard<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
-            </div>
-        </div>
-    </div>
-</div>
 
 <input type="hidden" id="csrf-live-token" name="<?= $this->security->get_csrf_token_name(); ?>" value="<?= $this->security->get_csrf_hash(); ?>">
 
@@ -679,7 +657,7 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     localStorage.setItem('ada_jadwal_ujian', adaJadwalUjian);
 </script>
 <script src="<?= base_url() ?>/assets/app/js/jquery.rowspanizer.js"></script>
-<script src="<?= base_url() ?>/assets/app/js/dashboard.js"></script>
+<script src="<?= base_url() ?>/assets/app/js/dashboard.js?v=<?= @filemtime(FCPATH . 'assets/app/js/dashboard.js') ?>"></script>
 
 <script>
     var runtime_val_kelas  = "";
@@ -689,71 +667,48 @@ defined('BASEPATH') OR exit('No direct script access allowed');
     var master_backup_jadwal = [];
     var is_user_interacting = false; 
 
+    function setTeksJikaBerbeda(id, teks) {
+        var el = document.getElementById(id);
+        if (el && el.textContent !== teks) { el.textContent = teks; }
+    }
+
+    // Statistik kartu dihitung dari atribut data-* pada baris yang SEDANG TAMPIL (ikut filter Kelas/Mapel).
+    // Memakai loop DOM native: tidak ada getComputedStyle / jQuery per sel, jadi murah walau barisnya ratusan.
     function hitungUlangStatistikMurniDariDOM() {
-        if (!window.jQuery) return;
-        
-        var tbody = jQuery('#wadah-tabel-live table tbody');
-        if (!tbody.length) return;
-        
-        var baris = tbody.find('tr');
-        if (baris.length === 0 || baris.hasClass('no-data') && baris.length === 1) return;
+        var baris = document.querySelectorAll('#body-tabel-live tr[data-id]');
 
-        var totalPeserta = 0;
-        var sedangUjian = 0;
-        var selesaiUjian = 0;
-        var belumMulai = 0;
-        var totalNilai = 0;
-        var jumlahSiswaPunyaNilai = 0;
+        var totalPeserta = 0, sedangUjian = 0, selesaiUjian = 0, totalNilai = 0, jumlahSiswaPunyaNilai = 0;
 
-        var idxStatus = 9; 
-        var idxNilai = 8;  
-
-        baris.each(function() {
-            var tr = jQuery(this);
-            if (tr.hasClass('no-data') || tr.find('td').length <= 1) return;
-            if (tr.css('display') === 'none') return;
+        for (var i = 0; i < baris.length; i++) {
+            var tr = baris[i];
+            if (tr.style.display === 'none') { continue; }
 
             totalPeserta++;
-            
-            var txtStatus = tr.find('td').eq(idxStatus).text().toLowerCase().trim();
-            var isSelesai = txtStatus.indexOf('selesai') > -1 || txtStatus.indexOf('complete') > -1 || txtStatus.indexOf('sudah') > -1;
-            var isAktif   = txtStatus.indexOf('online') > -1 || txtStatus.indexOf('kerja') > -1 || txtStatus.indexOf('active') > -1 || txtStatus.indexOf('mulai') > -1;
-            
-            if (isSelesai) { 
-                selesaiUjian++; 
-            } else if (isAktif) { 
-                sedangUjian++; 
-            } else { 
-                belumMulai++; 
-            }
+            // data-status: '1' = sedang mengerjakan (termasuk yang dijeda), 'selesai' = sudah selesai
+            if (tr.getAttribute('data-status') === 'selesai') { selesaiUjian++; } else { sedangUjian++; }
 
-            var txtNilai = tr.find('td').eq(idxNilai).text().replace(/[^0-9.,]/g, '').replace(',', '.').trim();
-            var nilaiFloat = parseFloat(txtNilai);
-
-            if (!isNaN(nilaiFloat) && (isSelesai || isAktif)) {
-                totalNilai += nilaiFloat;
-                jumlahSiswaPunyaNilai++;
-            }
-        });
+            var nilaiFloat = parseFloat(tr.getAttribute('data-skor'));
+            if (!isNaN(nilaiFloat)) { totalNilai += nilaiFloat; jumlahSiswaPunyaNilai++; }
+        }
 
         var rataRata = jumlahSiswaPunyaNilai > 0 ? (totalNilai / jumlahSiswaPunyaNilai).toFixed(1) : "0.0";
-
-        jQuery('#card-total-peserta').text(totalPeserta.toLocaleString('id-ID'));
-        jQuery('#card-sedang-ujian').text(sedangUjian.toLocaleString('id-ID'));
-        jQuery('#card-total-append-blue').text(' / ' + totalPeserta.toLocaleString('id-ID'));
-        jQuery('#card-selesai-ujian').text(selesaiUjian.toLocaleString('id-ID'));
-        jQuery('#card-rata-nilai').text(rataRata);
-
         var pctAktif = totalPeserta > 0 ? ((sedangUjian / totalPeserta) * 100).toFixed(0) : 0;
-        jQuery('#circle-pct-val').text(pctAktif + '%');
-        
         var pctSelesai = totalPeserta > 0 ? ((selesaiUjian / totalPeserta) * 100).toFixed(0) : 0;
-        jQuery('#progress-hijau-fill').css('width', pctSelesai + '%');
 
-        var nilaiMaksimalUjian = 100;
-        var hitungSudutDerajat = (parseFloat(rataRata) / nilaiMaksimalUjian) * 180;
-        if(hitungSudutDerajat > 180) hitungSudutDerajat = 180;
-        jQuery('#gauge-fill-id').css('transform', 'rotate(' + hitungSudutDerajat + 'deg)');
+        setTeksJikaBerbeda('card-total-peserta', totalPeserta.toLocaleString('id-ID'));
+        setTeksJikaBerbeda('card-sedang-ujian', sedangUjian.toLocaleString('id-ID'));
+        setTeksJikaBerbeda('card-total-append-blue', ' / ' + totalPeserta.toLocaleString('id-ID'));
+        setTeksJikaBerbeda('card-selesai-ujian', selesaiUjian.toLocaleString('id-ID'));
+        setTeksJikaBerbeda('card-rata-nilai', rataRata);
+        setTeksJikaBerbeda('circle-pct-val', pctAktif + '%');
+
+        var bar = document.getElementById('progress-hijau-fill');
+        if (bar && bar.style.width !== pctSelesai + '%') { bar.style.width = pctSelesai + '%'; }
+
+        var sudut = (parseFloat(rataRata) / 100) * 180;
+        if (sudut > 180) { sudut = 180; }
+        var gauge = document.getElementById('gauge-fill-id');
+        if (gauge && gauge.__sudut !== sudut) { gauge.style.transform = 'rotate(' + sudut + 'deg)'; gauge.__sudut = sudut; }
     }
 
     function dapatkanDataTabelDanUpdateGrafik() {
@@ -767,113 +722,89 @@ defined('BASEPATH') OR exit('No direct script access allowed');
         }
     }
 
+    // Urutkan baris menurut skor (turun) lalu beri nomor ranking pada baris yang tampil.
+    // Nilai skor dibaca SEKALI per baris (bukan di dalam pembanding), dan baris hanya disusun ulang
+    // bila urutannya benar-benar berubah (menyusun ulang tiap kali membuat klik pada tombol sering hilang).
     function urutkanDanBeriRankingOtomatis() {
-        if (!window.jQuery) return;
-        var tBody = jQuery('#wadah-tabel-live table tbody');
-        if (!tBody.length || tBody.find('tr').length === 0) return;
+        var tBody = document.getElementById('body-tabel-live');
+        if (!tBody) { return; }
+        var baris = tBody.querySelectorAll('tr[data-id]');
+        if (!baris.length) { return; }
 
-        var indexKolomNilai = 8, indexKolomRanking = 0;
-        var barisSiswa = tBody.find('tr').get();
-        var urutanLama = barisSiswa.slice();
-        barisSiswa.sort(function(a, b) {
-            var rawA = jQuery(a).find('td').eq(indexKolomNilai).text().replace(/[^0-9.,]/g, '').replace(',', '.');
-            var rawB = jQuery(b).find('td').eq(indexKolomNilai).text().replace(/[^0-9.,]/g, '').replace(',', '.');
-            return (parseFloat(rawB) || 0) - (parseFloat(rawA) || 0);
-        });
+        var daftar = [], i;
+        for (i = 0; i < baris.length; i++) {
+            daftar.push({ tr: baris[i], i: i, n: parseFloat(baris[i].getAttribute('data-skor')) || 0 });
+        }
+        daftar.sort(function(a, b) { return (b.n - a.n) || (a.i - b.i); });
 
-        // Hanya susun ulang bila urutannya benar-benar berubah. Menyusun ulang baris setiap kali
-        // (tiap AJAX sukses) membuat klik pada tombol di dalam baris sering hilang.
         var urutanBerubah = false;
-        for (var u = 0; u < barisSiswa.length; u++) {
-            if (barisSiswa[u] !== urutanLama[u]) { urutanBerubah = true; break; }
+        for (i = 0; i < daftar.length; i++) {
+            if (daftar[i].i !== i) { urutanBerubah = true; break; }
         }
         if (urutanBerubah) {
-            jQuery.each(barisSiswa, function(index, row) { tBody.append(row); });
+            var frag = document.createDocumentFragment();
+            for (i = 0; i < daftar.length; i++) { frag.appendChild(daftar[i].tr); }
+            tBody.appendChild(frag);
         }
 
         var nomorRank = 1;
-        tBody.find('tr').each(function() {
-            var tr = jQuery(this);
-            if (tr.css('display') !== 'none' && !tr.hasClass('no-data') && tr.find('td').length > 1) {
-                var selRank = tr.find('td').eq(indexKolomRanking);
-                if (selRank.text().trim() !== String(nomorRank)) {
-                    selRank.html('<b class="text-muted">' + nomorRank + '</b>');
-                }
-                nomorRank++;
+        var terurut = tBody.querySelectorAll('tr[data-id]');
+        for (i = 0; i < terurut.length; i++) {
+            var tr = terurut[i];
+            if (tr.style.display === 'none') { continue; }
+            var selRank = tr.cells[0];
+            if (selRank && selRank.textContent.trim() !== String(nomorRank)) {
+                selRank.innerHTML = '<b class="text-muted">' + nomorRank + '</b>';
             }
-        });
+            nomorRank++;
+        }
         hitungUlangStatistikMurniDariDOM();
     }
 
     // Menerapkan filter Kelas & Mapel dari dropdown #filter-kelas / #filter-mapel (live_tabel.php).
-    // Dipanggil ulang setiap AJAX sukses (refresh 4 detik), jadi harus membaca pilihan dropdown saat ini,
-    // kalau tidak semua baris ditampilkan lagi dan filter Mapel/Kelas seolah ter-reset.
+    // Dipanggil ulang setiap tabel diperbarui, jadi harus membaca pilihan dropdown saat ini.
     function saringKelompokKelasSecaraPresisi() {
-        if (!window.jQuery) return;
-        var kelasDipilih = jQuery('#filter-kelas').val() || '';
-        var mapelDipilih = jQuery('#filter-mapel').val() || '';
+        var elK = document.getElementById('filter-kelas'), elM = document.getElementById('filter-mapel');
+        var kelasDipilih = elK ? (elK.value || '') : '';
+        var mapelDipilih = elM ? (elM.value || '') : '';
 
-        jQuery('#wadah-tabel-live table tbody tr').each(function() {
-            var trSis = jQuery(this);
-            if (trSis.attr('data-id') === undefined) return; // lewati baris 'tidak ada data'
-
-            var cocokKelas = (kelasDipilih === '' || trSis.attr('data-kelas') === kelasDipilih);
-            var cocokMapel = (mapelDipilih === '' || trSis.attr('data-mapel') === mapelDipilih);
-
-            if (cocokKelas && cocokMapel) trSis.show(); else trSis.hide();
-        });
+        var baris = document.querySelectorAll('#body-tabel-live tr[data-id]');
+        for (var i = 0; i < baris.length; i++) {
+            var tr = baris[i];
+            var cocok = (kelasDipilih === '' || tr.getAttribute('data-kelas') === kelasDipilih) &&
+                        (mapelDipilih === '' || tr.getAttribute('data-mapel') === mapelDipilih) &&
+                        !(window.LiveBersih && window.LiveBersih.has(tr.getAttribute('data-id')));   // dibersihkan dari layar
+            var tampil = cocok ? '' : 'none';
+            if (tr.style.display !== tampil) { tr.style.display = tampil; }
+        }
         urutkanDanBeriRankingOtomatis();
     }
 
     if (window.jQuery) {
+        // Hanya bereaksi pada pembaruan tabel (bukan setiap AJAX apa pun di halaman), dan digabung (debounce).
+        var _timerStat = null;
         jQuery(document).ajaxSuccess(function(event, xhr, settings) {
-            setTimeout(function() {
-                saringKelompokKelasSecaraPresisi();
-                hitungUlangStatistikMurniDariDOM();
-            }, 80); 
+            if (!settings || String(settings.url).indexOf('tabel_saja') === -1) { return; }
+            clearTimeout(_timerStat);
+            _timerStat = setTimeout(saringKelompokKelasSecaraPresisi, 50);
+        });
+
+        // Ganti filter Kelas/Mapel: kartu statistik ikut menyesuaikan seketika
+        jQuery(document).on('change', '#filter-kelas, #filter-mapel', function() {
+            setTimeout(saringKelompokKelasSecaraPresisi, 0);
         });
     }
 
-    setInterval(function() {
-        hitungUlangStatistikMurniDariDOM();
-    }, 1000);
+    // Jaring pengaman ringan (mis. baris dihapus lewat tombol hapus): cukup tiap 10 detik.
+    setInterval(function () { if (!document.hidden) { hitungUlangStatistikMurniDariDOM(); } }, 10000);
 
     document.addEventListener("DOMContentLoaded", function() {
         if (window.jQuery) {
             jQuery("#loading").hide();
             jQuery(".overlay").hide();
-            
-            saringKelompokKelasSecaraPresisi();
-            hitungUlangStatistikMurniDariDOM();
-
-            // SCRIPT PEMICU BANNER: Hanya muncul 1 kali per login/sesi aktif tab browser.
-            if (!sessionStorage.getItem('dashboard_banner_shown')) {
-                jQuery('#welcomePromoModal').modal('show');
-                sessionStorage.setItem('dashboard_banner_shown', 'true');
-            }
         }
+        saringKelompokKelasSecaraPresisi();
+        hitungUlangStatistikMurniDariDOM();
     });
 </script>
-
-<script>
-
-/* Efek liquid untuk 4 kartu statistik: glow berpindah/melar antar kartu saat hover */
-(function () {
-    try {
-        var row = document.getElementById('stat-cards-row');
-        if (!row || !window.LiquidHL) { return; }
-        window.LiquidHL({
-            container: row,
-            items: '.card-stat-custom',
-            cls: 'lq-card', padX: 8, padY: 8,
-            color: function (el) {
-                var c = el.className;
-                if (/bg-card-orange/.test(c)) { return '255,107,61'; }
-                if (/bg-card-blue/.test(c))   { return '20,136,204'; }
-                if (/bg-card-green/.test(c))  { return '17,190,130'; }
-                return '245,166,35';
-            }
-        });
-    } catch (err) { if (window.console) { console.error('LiquidHL (dashboard):', err); } }
-})();
-</script>
+<style>#stat-cards-row *, #stat-cards-row *::before, #stat-cards-row *::after { animation: none !important; }</style>

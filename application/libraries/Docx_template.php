@@ -120,21 +120,40 @@ class Docx_template
     {
         $runs = '';
         if ((string)$text === '') return '';
+        $br = '<w:r>' . $rpr . '<w:br/></w:r>';
         $segs = preg_split('/(\[\[IMG:\d+\]\]|\[\[EQ:\d+\|.*?\]\])/s', (string)$text, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
+        $akhir_br = false;     // run terakhir sudah berupa pindah baris
+        $susul_br = false;     // gambar besar baru saja dipasang: teks sesudahnya harus mulai di baris baru
         foreach ($segs as $seg) {
             if (preg_match('/^\[\[IMG:(\d+)\]\]$/', $seg, $mm)) {
-                $d = $this->drawing_run((int)$mm[1]);
-                if ($d !== '') $runs .= ($runs !== '' ? '<w:r>' . $rpr . '<w:br/></w:r>' : '') . $d;
+                $n = (int)$mm[1];
+                $d = $this->drawing_run($n);
+                if ($d === '') continue;
+                // gambar kecil (setinggi huruf / rumus kecil) tetap sebaris dengan kalimatnya; gambar besar berdiri di barisnya sendiri
+                $kecil = isset($this->images[$n - 1]) && (int)$this->images[$n - 1]['cy'] <= 540000;
+                if (!$kecil && $runs !== '' && !$akhir_br) $runs .= $br;
+                $runs .= $d;
+                $akhir_br = false;
+                $susul_br = !$kecil;
                 continue;
             }
             if (preg_match('/^\[\[EQ:(\d+)\|(.*)\]\]$/s', $seg, $mm)) {
+                if ($susul_br) { $runs .= $br; $susul_br = false; }
                 $runs .= $this->eq_xml((int)$mm[1], $mm[2]);
+                $akhir_br = false;
                 continue;
             }
+            // teks biasa. Sesudah gambar besar: lewati spasi pengantar, mulai di baris baru (kecuali teks memang diawali baris baru)
+            if ($susul_br) {
+                if (trim($seg) === '') continue;
+                if ($seg[0] !== "\n") $runs .= $br;
+                $susul_br = false;
+            }
             foreach (explode("\n", $seg) as $i => $part) {
-                if ($i) $runs .= '<w:r>' . $rpr . '<w:br/></w:r>';
+                if ($i) { $runs .= $br; $akhir_br = true; }
                 if ($part === '') continue;
                 $runs .= $this->teks_latex($part, $rpr);
+                $akhir_br = false;
             }
         }
         return $runs;

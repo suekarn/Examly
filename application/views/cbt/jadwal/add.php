@@ -103,7 +103,7 @@
                         <div class='col-6 col-md-3 mb-3'>
                             <div class='form-group'>
                                 <label>Durasi minimal (mnt)</label>
-                                <input type='number' id="durasi-ujian" name='jarak'
+                                <input type='number' id="jarak-ujian" name='jarak'
                                        class='form-control form-control-sm' value="<?= $jadwal->jarak ?>"
                                        required='true'/>
                             </div>
@@ -159,6 +159,61 @@
                         </div>
                     </div>
                 </div>
+                <div class="card-body border-top">
+                    <div class="icheck-cyan mb-2">
+                        <input type="checkbox" id="chk-khusus"/>
+                        <label for="chk-khusus">Khusus peserta tertentu (remidial)</label>
+                    </div>
+                    <div id="area-peserta" style="display:none">
+                        <p class="text-muted small mb-2">
+                            Hanya siswa yang dipilih di bawah yang bisa melihat dan mengerjakan ujian ini.
+                            Jika kotak di atas tidak dicentang, ujian terbuka untuk semua siswa.
+                        </p>
+                        <div class="row">
+                            <div class="col-md-4 mb-2">
+                                <label>Pilih Kelas</label>
+                                <select id="kelas-peserta" class="form-control form-control-sm">
+                                    <option value="">-- Pilih Kelas --</option>
+                                    <?php foreach ($kelas as $k) : ?>
+                                        <option value="<?= $k->id_kelas ?>"><?= htmlspecialchars($k->nama_kelas) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                            <div class="col-md-8 mb-2">
+                                <label>Daftar Siswa</label>
+                                <div id="daftar-siswa" class="border rounded p-2"
+                                     style="max-height:220px;overflow:auto">
+                                    <span class="text-muted small">Pilih kelas terlebih dahulu</span>
+                                </div>
+                                <div class="mt-1">
+                                    <button type="button" id="btn-pilih-semua" class="btn btn-xs btn-outline-secondary">Pilih semua</button>
+                                    <button type="button" id="btn-hapus-semua" class="btn btn-xs btn-outline-secondary">Kosongkan</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="border rounded p-2 mb-3 bg-light">
+                            <label class="mb-1">Ambil otomatis dari rekap nilai (siswa di bawah KKM)</label>
+                            <div class="row">
+                                <div class="col-md-7 mb-2">
+                                    <select id="sumber-rekap" class="form-control form-control-sm">
+                                        <option value="">-- Pilih jadwal yang sudah direkap --</option>
+                                    </select>
+                                </div>
+                                <div class="col-6 col-md-2 mb-2">
+                                    <input type="number" id="kkm-remidi" class="form-control form-control-sm"
+                                           value="<?= !empty($jadwal->kkm_remidi) ? $jadwal->kkm_remidi : 70 ?>"
+                                           min="0" max="100" title="KKM"/>
+                                </div>
+                                <div class="col-6 col-md-3 mb-2">
+                                    <button type="button" id="btn-ambil-remidi" class="btn btn-sm btn-warning btn-block">Ambil yang remidi</button>
+                                </div>
+                            </div>
+                            <small class="text-muted">Jadwal harus sudah di-REKAP NILAI. Siswa dengan nilai di bawah KKM akan ditambahkan ke daftar peserta, dan masih bisa Anda ubah.</small>
+                        </div>
+                        <label>Peserta terpilih: <b id="jml-peserta">0</b></label>
+                        <div id="terpilih-peserta"></div>
+                    </div>
+                </div>
                 <div class="card-footer">
                     <ul>
                         <?php
@@ -197,9 +252,10 @@
 <script>
     var digunakan = <?= $disable_opsi ? '1' : '0' ?>;
     var idBank = '<?=$jadwal->id_bank?>';
+    var savedSumberRekap = '<?= isset($jadwal->sumber_rekap_id) ? $jadwal->sumber_rekap_id : '' ?>';
+
     $(document).ready(function () {
         ajaxcsrf();
-        //console.log('used',digunakan);
 
         $('#jenis-id').select2();
         var selMapel = $('#id-mapel');
@@ -219,7 +275,6 @@
             scrollInput: false,
             scrollMonth: false,
             format: 'd-m-Y',
-            //disabledWeekDays: [0],
             widgetPositioning: {
                 horizontal: 'left',
                 vertical: 'bottom'
@@ -233,6 +288,184 @@
             step: 5,
             scrollInput: false
         });
+
+        // ===== Peserta khusus (remidial) =====
+        var terpilih = {}; // id_siswa => nama
+        function esc(t) { return $('<div>').text(t == null ? '' : t).html(); }
+        function renderTerpilih() {
+            var ids = Object.keys(terpilih);
+            $('#jml-peserta').text(ids.length);
+            var h = '';
+            $.each(ids, function (i, id) {
+                h += '<span class="badge badge-info mr-1 mb-1" style="font-size:90%">' + esc(terpilih[id]) +
+                    ' <a href="#" class="text-white hapus-peserta" data-id="' + esc(id) + '">&times;</a></span>';
+            });
+            $('#terpilih-peserta').html(h);
+            $('#daftar-siswa input.cb-siswa').each(function () {
+                $(this).prop('checked', terpilih.hasOwnProperty($(this).val()));
+            });
+        }
+        function muatSiswaKelas(idKelas) {
+            if (!idKelas) {
+                $('#daftar-siswa').html('<span class="text-muted small">Pilih kelas terlebih dahulu</span>');
+                return;
+            }
+            $('#daftar-siswa').html('<span class="text-muted small">Memuat...</span>');
+            $.getJSON(base_url + 'cbtjadwal/getSiswaRemidi', {id_kelas: idKelas}, function (list) {
+                if (!list.length) {
+                    $('#daftar-siswa').html('<span class="text-muted small">Tidak ada siswa</span>');
+                    return;
+                }
+                var h = '';
+                $.each(list, function (i, s) {
+                    h += '<div><label class="font-weight-normal mb-0"><input type="checkbox" class="cb-siswa mr-1" value="' +
+                        esc(s.id_siswa) + '" data-nama="' + esc(s.nama) + '"> ' + esc(s.nama) + '</label></div>';
+                });
+                $('#daftar-siswa').html(h);
+                renderTerpilih();
+            });
+        }
+        $('#chk-khusus').on('change', function () {
+            $('#area-peserta').toggle($(this).is(':checked'));
+        });
+        $('#kelas-peserta').on('change', function () {
+            muatSiswaKelas($(this).val());
+        });
+        $('#daftar-siswa').on('change', 'input.cb-siswa', function () {
+            if ($(this).is(':checked')) {
+                terpilih[$(this).val()] = $(this).data('nama');
+            } else {
+                delete terpilih[$(this).val()];
+            }
+            renderTerpilih();
+        });
+        $('#btn-pilih-semua').on('click', function () {
+            $('#daftar-siswa input.cb-siswa').each(function () {
+                terpilih[$(this).val()] = $(this).data('nama');
+            });
+            renderTerpilih();
+        });
+        $('#btn-hapus-semua').on('click', function () {
+            terpilih = {};
+            renderTerpilih();
+        });
+        $('#terpilih-peserta').on('click', 'a.hapus-peserta', function (e) {
+            e.preventDefault();
+            delete terpilih[$(this).data('id')];
+            renderTerpilih();
+        });
+
+        // Ambil siswa remidi otomatis dari rekap nilai
+        var sumberDimuat = false;
+        function muatSumberRekap() {
+            if (sumberDimuat) return;
+            sumberDimuat = true;
+            $.getJSON(base_url + 'cbtjadwal/getSumberRekap', function (list) {
+                $.each(list || [], function (i, r) {
+                    var selected = (savedSumberRekap !== '' && String(r.id_jadwal) === String(savedSumberRekap)) ? 'selected' : '';
+                    $('#sumber-rekap').append('<option value="' + esc(r.id_jadwal) + '" ' + selected + '>' +
+                        esc(r.nama_mapel + ' - ' + r.kode_jenis + ' (' + r.bank_kode + ') ' + r.tp + ' smt ' + r.smt) + '</option>');
+                });
+            });
+        }
+        $('#chk-khusus').on('change', function () {
+            if ($(this).is(':checked')) muatSumberRekap();
+        });
+        $('#btn-ambil-remidi').on('click', function () {
+            var idJ = $('#sumber-rekap').val();
+            var kkmVal = $('#kkm-remidi').val();
+            if (!idJ) {
+                swal.fire({title: 'Pilih jadwal', text: 'Pilih jadwal sumber nilai terlebih dahulu.', icon: 'warning'});
+                return;
+            }
+            $.getJSON(base_url + 'cbtjadwal/getRemidiRekap', {id_jadwal: idJ, kkm: kkmVal}, function (list) {
+                if (!list || !list.length) {
+                    swal.fire({title: 'Tidak ada', text: 'Tidak ada siswa dengan nilai di bawah ' + kkmVal + ' pada rekap tersebut.', icon: 'info'});
+                    return;
+                }
+                $.each(list, function (i, s) {
+                    terpilih[s.id_siswa] = s.nama || s.id_siswa;
+                });
+                renderTerpilih();
+                swal.fire({title: 'Berhasil', text: list.length + ' siswa di bawah KKM ' + kkmVal + ' ditambahkan ke daftar peserta.', icon: 'success'});
+            }).fail(function (xhr) {
+                swal.fire({title: 'Gagal', text: 'HTTP ' + xhr.status, icon: 'error'});
+            });
+        });
+
+        // Mode edit: muat peserta yang sudah tersimpan beserta kelas & daftar siswanya
+        if ($('#id-jadwal').val() !== '' && $('#id-jadwal').val() !== '0') {
+            $.getJSON(base_url + 'cbtjadwal/getPesertaJadwal', {id_jadwal: $('#id-jadwal').val()}, function (list) {
+                if ((list && list.length) || savedSumberRekap !== '') {
+                    var kelasPertama = '';
+                    $.each(list || [], function (i, s) {
+                        terpilih[s.id_siswa] = s.nama || s.id_siswa;
+                        if (!kelasPertama && s.id_kelas) {
+                            kelasPertama = s.id_kelas;
+                        }
+                    });
+                    $('#chk-khusus').prop('checked', true);
+                    $('#area-peserta').show();
+                    muatSumberRekap();
+                    renderTerpilih();
+
+                    if (kelasPertama) {
+                        $('#kelas-peserta').val(kelasPertama);
+                        muatSiswaKelas(kelasPertama);
+                    }
+                }
+            });
+        }
+
+        // Simpan daftar peserta setelah jadwal tersimpan, lalu panggil done()
+        function simpanPeserta(done) {
+            var khusus = $('#chk-khusus').is(':checked');
+            var idJ = $('#id-jadwal').val();
+            var baru = (idJ === '' || idJ === '0');
+            if (!khusus && baru) {
+                done();
+                return;
+            }
+            var postData = {
+                id_jadwal: baru ? '' : idJ,
+                bank_id: $('#bank-id').val(),
+                jenis_id: $('#jenis-id').val(),
+                sumber_rekap_id: khusus ? $('#sumber-rekap').val() : '',
+                kkm_remidi: khusus ? $('#kkm-remidi').val() : 70,
+                siswa: JSON.stringify(khusus ? Object.keys(terpilih) : [])
+            };
+            var csrfInput = $('#create input[type="hidden"]').first();
+            if (csrfInput.length && csrfInput.attr('name') && csrfInput.attr('name') !== 'id_jadwal') {
+                postData[csrfInput.attr('name')] = csrfInput.val();
+            }
+
+            $.ajax({
+                url: base_url + 'cbtjadwal/savePeserta',
+                type: 'POST',
+                dataType: 'JSON',
+                cache: false,
+                data: postData,
+                success: function (r) {
+                    if (r && r.status) {
+                        done();
+                    } else {
+                        gagalPeserta((r && r.message) ? r.message : 'Gagal menyimpan peserta');
+                    }
+                },
+                error: function (xhr) {
+                    console.log('savePeserta error', xhr.status, xhr.responseText);
+                    gagalPeserta('HTTP ' + xhr.status + ': ' + String(xhr.responseText || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 200));
+                }
+            });
+        }
+        function gagalPeserta(msg) {
+            swal.fire({
+                title: 'PERHATIAN',
+                text: 'Jadwal sudah tersimpan, tetapi daftar peserta GAGAL disimpan (' + msg + '). ' +
+                    'Ujian ini bisa terlihat oleh SEMUA siswa. Buka kembali jadwal ini, pilih peserta, lalu simpan ulang.',
+                icon: 'warning'
+            });
+        }
 
         function reEnable(disable) {
             if (digunakan == '1') {
@@ -252,6 +485,16 @@
             e.stopImmediatePropagation();
             reEnable(false);
 
+            if ($('#chk-khusus').is(':checked') && Object.keys(terpilih).length === 0) {
+                reEnable(true);
+                swal.fire({
+                    title: "Peserta belum dipilih",
+                    text: "Pilih minimal satu siswa, atau hilangkan centang 'Khusus peserta tertentu'.",
+                    icon: "warning"
+                });
+                return false;
+            }
+
             // Trik Konversi dd-mm-yyyy ke yyyy-mm-dd sebelum kirim ke Database
             var formData = $(this).serializeArray();
             $.each(formData, function(i, field) {
@@ -259,14 +502,11 @@
                     if (field.value) {
                         var parts = field.value.split('-');
                         if (parts.length === 3 && parts[0].length === 2) { 
-                            // jika format diawali 2 digit hari (dd-mm-yyyy), balik menjadi yyyy-mm-dd
                             field.value = parts[2] + '-' + parts[1] + '-' + parts[0]; 
                         }
                     }
                 }
             });
-
-            console.log("data dikirim:", $.param(formData));
 
             swal.fire({
                 text: "Silahkan tunggu....",
@@ -283,26 +523,26 @@
                 url: base_url + "cbtjadwal/saveJadwal",
                 type: "POST",
                 dataType: "JSON",
-                data: $.param(formData), // Menggunakan data yang sudah diformat ulang
+                data: $.param(formData),
                 success: function (data) {
-                    console.log(data);
                     reEnable(true);
                     $('#tambahjadwal').modal('hide').data('bs.modal', null);
                     $('#tambahjadwal').on('hidden', function () {
-                        $(this).data('modal', null);  // destroys modal
+                        $(this).data('modal', null);
                     });
 
                     if (data.success) {
-                        swal.fire({
-                            title: "Sukses",
-                            text: "Jadwal berhasil disimpan",
-                            icon: "success",
-                            showCancelButton: false,
-                        }).then(result => {
-                            if (result.value) {
-                                window.history.back()
-                                //window.location.href = base_url + 'cbtjadwal';
-                            }
+                        simpanPeserta(function () {
+                            swal.fire({
+                                title: "Sukses",
+                                text: "Jadwal berhasil disimpan",
+                                icon: "success",
+                                showCancelButton: false,
+                            }).then(result => {
+                                if (result.value) {
+                                    window.history.back();
+                                }
+                            });
                         });
                     } else {
                         swal.fire({
@@ -314,7 +554,7 @@
                     }
                 }, error: function (xhr, status, error) {
                     console.log("error", xhr.responseText);
-                    const err = JSON.parse(xhr.responseText)
+                    const err = JSON.parse(xhr.responseText);
                     swal.fire({
                         title: "Error",
                         text: err.Message,
@@ -325,12 +565,11 @@
         });
 
         function getBankMapel(mapel) {
-            if (!mapel) return
+            if (!mapel) return;
             $.ajax({
                 url: base_url + "cbtjadwal/getbankmapel/" + mapel,
                 type: "GET",
                 success: function (data) {
-                    console.log('bank', data);
                     selBank.html('<option value="" ' + selec + '>Pilih Bank Soal:</option>');
                     $.each(data, function (i, v) {
                         var selected = i === idBank ? 'selected' : '';

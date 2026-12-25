@@ -348,6 +348,9 @@
   .side a.aktif{background:linear-gradient(135deg,#34d6a6,#20c997 55%,#0e9b78);box-shadow:0 10px 20px -8px rgba(32,201,151,.9),inset 0 1px 0 rgba(255,255,255,.4)}
   html[data-theme="dark"] .side a.aktif{background:linear-gradient(135deg,rgba(45,212,191,.28),rgba(45,212,191,.10));box-shadow:inset 0 0 0 1px rgba(45,212,191,.4)}
   .side .baru{background:linear-gradient(135deg,#fb7185,#e11d48);box-shadow:0 4px 10px -2px rgba(225,29,72,.6),inset 0 1px 0 rgba(255,255,255,.4)}
+  @keyframes ixBlinkNew{0%{opacity:1;transform:scale(1)}100%{opacity:.2;transform:scale(.92)}}
+  .side .baru{display:inline-block;margin-left:-6px;animation:ixBlinkNew 1s infinite alternate!important}
+  .side .nm:has(+ .baru){flex:none}
   .side a.keluar{background:linear-gradient(135deg,#f87171,#dc2626 55%,#991b1b);box-shadow:0 10px 18px -8px rgba(220,38,38,.75),inset 0 1px 0 rgba(255,255,255,.35)}
   .side a.keluar:hover{background:linear-gradient(135deg,#fca5a5,#ef4444 55%,#b91c1c)}
   .side .lan .ix-mini{width:16px;height:16px;vertical-align:-3px;margin-right:6px}
@@ -449,6 +452,10 @@
     .hero{grid-template-columns:1fr;text-align:center;padding:24px 18px 22px}
     .hero-orb{margin:0 auto}.hero p{margin:0 auto}.hero-steps{justify-content:center}
   }
+  /* ----- Langkah 4: kisi-kisi ----- */
+  .kisi-tab{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 0}
+  .kisi-view{margin-top:14px;padding:16px;border-radius:12px;background:#fff;color:#111;overflow:auto;border:1px solid var(--line);white-space:normal}
+  .kisi-view table{min-width:640px}
 </style>
 </head>
 <body>
@@ -459,13 +466,15 @@
 <input type="hidden" id="tpl" value="<?= !empty($templates) ? (int)$templates[0]->id : 0 ?>">
 
 <?php
+$ix_cur = !empty($mode_v2) ? 'aiimport/v2' : 'aiimport';   // halaman yang sedang dibuka (untuk penanda menu aktif)
 $menu_samping = [
   ['HOME', [
     ['Dashboard','dashboard','ix-desktop','c-dash'],
     ['Data Umum',[['Tahun Pelajaran','datatahun','ix-calcheck'],['Mata Pelajaran','datamapel','ix-book'],['Jurusan','datajurusan','ix-flask'],['Siswa','datasiswa','ix-users'],['Kelas / Rombel','datakelas','ix-school'],['Ekstrakurikuler','dataekstra','ix-chess'],['Guru','dataguru','ix-teacher']],'ix-server','c-umum'],
     ['Data Ujian',[['Jenis Ujian','cbtjenis','ix-diagram'],['Sesi','cbtsesi','ix-clock'],['Ruang','cbtruang','ix-door'],['Atur Ruang/Sesi','cbtsesisiswa','ix-userclock'],['Nomor Peserta','cbtnomorpeserta','ix-idcard'],['Bank Soal','cbtbanksoal','ix-folder'],['Jadwal','cbtjadwal','ix-calendar'],['Alokasi Waktu','cbtalokasi','ix-hourglass'],['Pengawas','cbtpengawas','ix-briefcase'],['Token','cbttoken','ix-key']],'ix-graduate','c-ujian'],
     ['Pengumuman','pengumuman','ix-bullhorn','c-info'],
-    ['AI Soal','aiimport','ix-magic','c-ai','New'],
+    ['AI Soal','aiimport/v2','ix-magic','c-ai','New'],
+    ['QR Login Siswa','#','ix-qr','c-info','','qrlogin'],
   ]],
   ['PELAKSANAAN', [
     ['Pelaksanaan Ujian',[['Cetak','cbtcetak','ix-print'],['Status Siswa','cbtstatus','ix-userclock'],['Hasil Ujian','cbtnilai','ix-filealt'],['Analisis Soal','cbtanalisis','ix-chart'],['Rekap Nilai','cbtrekap','ix-trophy']],'ix-gradcap','c-ujian'],
@@ -511,17 +520,17 @@ $lan_url    = $lan_scheme . '://' . lan_ip_aiimport() . (in_array($lan_port, [80
       <div class="grp"><?= $grup[0] ?></div>
       <?php foreach ($grup[1] as $m): ?>
         <?php if (is_array($m[1])): ?>
-          <?php $buka = false; foreach ($m[1] as $x) { if ($x[1] === 'aiimport') $buka = true; } ?>
+          <?php $buka = false; foreach ($m[1] as $x) { if ($x[1] === $ix_cur) $buka = true; } ?>
           <details <?= $buka ? 'open' : '' ?>>
             <summary><?= ix_ico($m[2]) ?><span class="nm"><?= htmlspecialchars($m[0]) ?></span><?php if (!empty($m[4])): ?><span class="baru"><?= $m[4] ?></span><?php endif; ?></summary>
             <div class="sub">
               <?php foreach ($m[1] as $x): ?>
-                <a href="<?= base_url($x[1]) ?>" class="<?= $x[1] === 'aiimport' ? 'aktif' : '' ?>"><?= ix_ico($x[2]) ?><span class="nm"><?= htmlspecialchars($x[0]) ?></span></a>
+                <a href="<?= base_url($x[1]) ?>" class="<?= $x[1] === $ix_cur ? 'aktif' : '' ?>"><?= ix_ico($x[2]) ?><span class="nm"><?= htmlspecialchars($x[0]) ?></span></a>
               <?php endforeach; ?>
             </div>
           </details>
         <?php else: ?>
-          <a href="<?= base_url($m[1]) ?>" class="<?= $m[1] === 'aiimport' ? 'aktif' : '' ?>"><?= ix_ico($m[2]) ?><span class="nm"><?= htmlspecialchars($m[0]) ?></span><?php if (!empty($m[4])): ?><span class="baru"><?= $m[4] ?></span><?php endif; ?></a>
+          <a href="<?= !empty($m[5]) ? '#' : base_url($m[1]) ?>"<?= !empty($m[5]) ? ' data-action="' . htmlspecialchars($m[5]) . '"' : '' ?> class="<?= $m[1] === $ix_cur ? 'aktif' : '' ?>"><?= ix_ico($m[2]) ?><span class="nm"><?= htmlspecialchars($m[0]) ?></span><?php if (!empty($m[4])): ?><span class="baru"><?= $m[4] ?></span><?php endif; ?></a>
         <?php endif; ?>
       <?php endforeach; ?>
     <?php endforeach; ?>
@@ -555,10 +564,14 @@ $lan_url    = $lan_scheme . '://' . lan_ip_aiimport() . (in_array($lan_port, [80
     <li><b>1</b>Unggah berkas</li>
     <li><b>2</b>Kirim ke Gemini</li>
     <li><b>3</b>Tempel jawaban</li>
+    <li><b>4</b>Kisi-kisi</li>
   </ol>
+  <?php $this->load->view('aiimport/_countdown'); ?>
 </section>
 
 <main class="sheet">
+  <?php if (!empty($mode_v2)) $this->load->view('aiimport/_cepat'); ?>
+  <div id="kc-gemini-wrap">
   <ol class="steps">
     <li class="step aktif" id="blok1">
       <span class="marker" aria-hidden="true">1</span>
@@ -613,7 +626,24 @@ $lan_url    = $lan_scheme . '://' . lan_ip_aiimport() . (in_array($lan_port, [80
         <div id="hasilM" class="hasil"></div>
       </div>
     </li>
+    <li class="step terkunci" id="blokKisi" inert>
+      <span class="marker" aria-hidden="true">4</span>
+      <h2>Kisi-kisi otomatis</h2>
+      <p class="ket">Soal sudah jadi. Buat kisi-kisi untuk guru dan panduan belajar yang mudah dipahami siswa. Langkah ini opsional.</p>
+      <div class="panel">
+        <textarea id="kisiPaket" readonly aria-label="Teks kisi-kisi yang akan ditempel ke Gemini"></textarea>
+        <div class="aksi">
+          <button id="btnKisiSalin">Salin prompt kisi-kisi</button>
+          <a class="btn btn2" href="https://gemini.google.com/app" target="_blank" rel="noopener">Buka Gemini</a>
+        </div>
+        <p class="hint">Tempel di percakapan Gemini baru, lalu tempel seluruh jawabannya (mulai { sampai }) di bawah ini.</p>
+        <textarea id="kisiJson" style="min-height:140px" placeholder='{"mapel":"...","kisi_kisi":[ ... ],"panduan_siswa":[ ... ]}' aria-label="Jawaban Gemini untuk kisi-kisi"></textarea>
+        <div class="aksi"><button id="btnKisi">Buat kisi-kisi</button></div>
+        <div id="hasilKisi" class="hasil"></div>
+      </div>
+    </li>
   </ol>
+  </div><!-- /#kc-gemini-wrap -->
 </main>
 </div>
 
@@ -663,6 +693,7 @@ function tampilHasil(j, out) {
 
   out.className = 'hasil ' + (belumLengkap ? 'warn' : 'ok');
   if (!belumLengkap) $('blokJson').classList.add('selesai');
+  if (!belumLengkap && j.kisi_paket) bukaKisi(j);
   out.innerHTML =
     '<div class="judul">' + (belumLengkap ? 'Hasil belum lengkap: ' : 'Berhasil: ') + j.jumlah + ' soal dikonversi</div>' +
     '<div class="chips">' + chips + '</div>' +
@@ -757,6 +788,7 @@ $('btnEks').onclick = async () => {
   NAMA_ASAL = f.name.replace(/\.[^.]+$/, '') + (banyak ? '_dan_' + (BERKAS.length - 1) + '_berkas_lain' : '');
   $('blok1').classList.remove('aktif'); $('blok1').classList.add('selesai');
   ['blokSalin', 'blokJson'].forEach(i => { $(i).classList.remove('terkunci', 'selesai'); $(i).classList.add('aktif'); $(i).removeAttribute('inert'); });
+  kunciKisi();
   out.className = 'hasil ok';
   if (j.lampiran) {
     $('infoLangkah2').innerHTML = '<b>Berkas ini PDF atau foto.</b> Salin prompt di bawah, tempel ke Gemini, lalu <b>lampirkan berkas soalnya di Gemini</b> (tombol + atau ikon klip) sebelum menekan kirim.';
@@ -776,6 +808,46 @@ $('btnSalin').onclick = async () => {
   $('btnSalin').textContent = 'Tersalin';
   setTimeout(() => $('btnSalin').textContent = 'Salin semua', 2000);
 };
+/* Langkah 4: kisi-kisi otomatis */
+let KISI = { token: '', jumlah: 0, guru: '', siswa: '' };
+function kunciKisi() {
+  const b = $('blokKisi'); b.classList.remove('aktif', 'selesai'); b.classList.add('terkunci'); b.setAttribute('inert', '');
+  const h = $('hasilKisi'); h.style.display = 'none'; h.innerHTML = '';
+}
+function bukaKisi(j) {
+  KISI = { token: j.kisi_token || '', jumlah: j.jumlah || 0, guru: '', siswa: '' };
+  $('kisiPaket').value = j.kisi_paket; $('kisiJson').value = '';
+  const h = $('hasilKisi'); h.style.display = 'none'; h.innerHTML = '';
+  const b = $('blokKisi'); b.classList.remove('terkunci', 'selesai'); b.classList.add('aktif'); b.removeAttribute('inert');
+}
+$('btnKisiSalin').onclick = async () => {
+  try { await navigator.clipboard.writeText($('kisiPaket').value); }
+  catch (e) { $('kisiPaket').select(); document.execCommand('copy'); }
+  $('btnKisiSalin').textContent = 'Tersalin';
+  setTimeout(() => $('btnKisiSalin').textContent = 'Salin prompt kisi-kisi', 2000);
+};
+$('btnKisi').onclick = async () => {
+  const out = $('hasilKisi'), fd = new FormData();
+  fd.append('json', $('kisiJson').value); fd.append('token', KISI.token); fd.append('jumlah', KISI.jumlah);
+  if (NAMA_ASAL) fd.append('judul', 'Kisi-kisi ' + NAMA_ASAL);
+  const j = await kirim('<?= site_url('aiimport/kisi_simpan') ?>', fd, out, $('btnKisi'), 'Membuat…');
+  if (!j) return;
+  if (!j.ok) { out.className = 'hasil err'; out.textContent = j.pesan; return; }
+  KISI.guru = j.html_guru; KISI.siswa = j.html_siswa;
+  const warn = j.peringatan && j.peringatan.length;
+  out.className = 'hasil ' + (warn ? 'warn' : 'ok');
+  if (!warn) $('blokKisi').classList.add('selesai');
+  out.innerHTML =
+    '<div class="judul">' + (warn ? 'Kisi-kisi dibuat, tetapi perlu dicek' : 'Kisi-kisi berhasil dibuat') + '</div>' +
+    (warn ? '<ul class="catatan">' + j.peringatan.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul><p class="hint">Minta Gemini memperbaikinya, lalu tempel jawaban barunya dan tekan tombol lagi.</p>' : '') +
+    '<div class="kisi-tab"><button type="button" class="btn btn2" data-k="guru">Untuk guru</button><button type="button" class="btn btn2" data-k="siswa">Untuk siswa</button></div>' +
+    '<div class="kisi-view" id="kisiView"></div>' +
+    '<div class="aksi"><a class="btn" href="' + esc(j.unduh_guru) + '">Unduh kisi-kisi guru (.doc)</a><a class="btn" href="' + esc(j.unduh_siswa) + '">Unduh panduan siswa (.doc)</a></div>';
+  const tampil = k => { $('kisiView').innerHTML = KISI[k]; };
+  out.querySelectorAll('[data-k]').forEach(b => b.onclick = () => tampil(b.dataset.k));
+  tampil('guru');
+};
+
 /* Langkah 3 */
 /* Tempel gambar untuk penanda [GAMBAR: ...] */
 let TTD_GAMBAR = '', TMR = null, BARIS_AKTIF = null;
@@ -912,6 +984,98 @@ $('btnJson').onclick = async () => {
     });
   });
   tandai();
+})();
+</script>
+
+<!-- ===== Modal QR Login Siswa ===== -->
+<style>
+  .qrm-bg{position:fixed;inset:0;z-index:2000;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(8,11,24,.62);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+  .qrm-bg.buka{display:flex}
+  .qrm{width:100%;max-width:400px;background:var(--sheet,#fff);color:var(--ink,#0f172a);border:1px solid var(--line,#e4e7ef);border-radius:16px;box-shadow:0 30px 60px -20px rgba(0,0,0,.55);text-align:center;overflow:hidden}
+  .qrm-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 0}
+  .qrm-head h5{margin:0;font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px}
+  .qrm-head h5 svg{width:24px;height:24px}
+  .qrm-x{border:0;background:none;color:inherit;opacity:.6;font-size:26px;line-height:1;cursor:pointer;padding:0 4px}
+  .qrm-x:hover{opacity:1}
+  .qrm-body{padding:12px 22px 6px}
+  .qrm-body p{margin:0 0 14px;opacity:.75;font-size:14px;line-height:1.5}
+  #qrmBox{display:inline-block;padding:12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px}
+  #qrmUrl{margin-top:14px;font-weight:700;color:#0f766e;word-break:break-all;font-size:14px}
+  html[data-theme="dark"] #qrmUrl{color:#2dd4bf}
+  .qrm-foot{display:flex;justify-content:center;gap:16px;padding:14px 18px 20px}
+  .qrm-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 16px;border:0;border-radius:8px;color:#fff;font:600 13px/1.2 inherit;font-family:inherit;cursor:pointer}
+  .qrm-btn svg{width:16px;height:16px}
+  .qrm-dl{background:#2563eb}.qrm-dl:hover{background:#1d4ed8}
+  .qrm-pr{background:#20c997}.qrm-pr:hover{background:#12a67f}
+</style>
+<div class="qrm-bg" id="qrmBg" aria-hidden="true">
+  <div class="qrm" role="dialog" aria-modal="true" aria-label="QR Login Siswa">
+    <div class="qrm-head">
+      <h5><?= ix_ico('ix-qr') ?>QR Login Siswa</h5>
+      <button type="button" class="qrm-x" id="qrmX" aria-label="Tutup">&times;</button>
+    </div>
+    <div class="qrm-body">
+      <p>Scan dengan kamera HP/tablet untuk membuka halaman login ujian.</p>
+      <div id="qrmBox"></div>
+      <div id="qrmUrl"></div>
+    </div>
+    <div class="qrm-foot">
+      <button type="button" class="qrm-btn qrm-dl" id="qrmDl"><i class="fas fa-download"></i>Download</button>
+      <button type="button" class="qrm-btn qrm-pr" id="qrmPr"><?= ix_ico('ix-print') ?>Cetak</button>
+    </div>
+  </div>
+</div>
+<script src="<?= base_url('assets/js/qrcode.min.js') ?>"></script>
+<script>
+(function () {
+  var loginUrl = <?= json_encode(rtrim($lan_url, '/') . '/') ?>;
+  var bg = document.getElementById('qrmBg'), box = document.getElementById('qrmBox'), rendered = false;
+
+  function buka() {
+    bg.classList.add('buka'); bg.setAttribute('aria-hidden', 'false');
+    if (rendered) return;
+    rendered = true;
+    document.getElementById('qrmUrl').textContent = loginUrl;
+    if (typeof QRCode === 'undefined') { box.textContent = 'Pustaka QR belum terpasang (assets/js/qrcode.min.js).'; return; }
+    new QRCode(box, { text: loginUrl, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+  }
+  function tutup() { bg.classList.remove('buka'); bg.setAttribute('aria-hidden', 'true'); }
+
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest ? e.target.closest('a[data-action="qrlogin"]') : null;
+    if (a) { e.preventDefault(); buka(); }
+  });
+  document.getElementById('qrmX').addEventListener('click', tutup);
+  bg.addEventListener('click', function (e) { if (e.target === bg) tutup(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') tutup(); });
+
+  // Download: simpan QR sebagai PNG (600px + bingkai putih supaya mudah discan)
+  document.getElementById('qrmDl').addEventListener('click', function () {
+    var src = box.querySelector('canvas') || box.querySelector('img');
+    if (!src) return;
+    var qr = 600, m = 48, t = qr + m * 2, c = document.createElement('canvas');
+    c.width = t; c.height = t;
+    var ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, t, t);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(src, m, m, qr, qr);
+    var a = document.createElement('a');
+    a.href = c.toDataURL('image/png'); a.download = 'qr-login-siswa.png';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  });
+
+  document.getElementById('qrmPr').addEventListener('click', function () {
+    var cv = box.querySelector('canvas'), im = box.querySelector('img');
+    var src = cv ? cv.toDataURL('image/png') : (im ? im.src : '');
+    var w = window.open('', '_blank', 'width=480,height=620');
+    if (!w) return;
+    w.document.write('<html><head><title>QR Login Siswa</title></head>' +
+      '<body style="font-family:Arial;text-align:center;padding:30px">' +
+      '<h2>Login Ujian Siswa</h2><p>Scan QR untuk membuka halaman login</p>' +
+      '<img src="' + src + '" style="width:300px;height:300px"><p style="font-weight:bold">' + loginUrl + '</p>' +
+      '<script>window.onload=function(){window.print();}<\/script></body></html>');
+    w.document.close();
+  });
 })();
 </script>
 </body>

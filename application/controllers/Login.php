@@ -12,7 +12,7 @@ class Login extends CI_Controller
 
         $this->load->database();
         $this->load->library(['ion_auth', 'form_validation']);
-        $this->load->helper(['url', 'language']);
+        $this->load->helper(['url', 'language', 'jadwal_selesai']);
         $this->load->model("Settings_model", "settings");
     }
 
@@ -35,6 +35,162 @@ class Login extends CI_Controller
         // Menampilkan view login gabungan yang sudah diset default Admin
         $data = $this->_get_template_data("Login - System");
         $this->load->view('auth/login', $data);
+    }
+
+    // =========================================================
+    // ENDPOINT AJAX: AMBIL JADWAL KHUSUS SISWA BERDASARKAN USERNAME
+    // =========================================================
+    public function get_jadwal_siswa()
+    {
+        $username = trim((string) $this->input->get_post('username', true));
+
+        $hasil = [];
+        $tabel_jadwal = 'cbt_jadwal';
+        if (!$this->db->table_exists($tabel_jadwal)) {
+            $this->output->set_content_type('application/json')->set_output(json_encode($hasil));
+            return;
+        }
+
+        // Cari data siswa berdasarkan username/nis/nisn/no_peserta di master_siswa atau users
+        $id_siswa = null;
+        $id_kelas = null;
+        if ($username !== '') {
+            $tabel_siswa = '';
+            foreach (['master_siswa', 'm_siswa', 'siswa'] as $t) {
+                if ($this->db->table_exists($t)) {
+                    $tabel_siswa = $t;
+                    break;
+                }
+            }
+            $siswa = null;
+            if ($tabel_siswa !== '') {
+                foreach (['username', 'nis', 'nisn', 'no_peserta'] as $kol) {
+                    if ($this->db->field_exists($kol, $tabel_siswa)) {
+                        $siswa = $this->db->get_where($tabel_siswa, [$kol => $username])->row();
+                        if ($siswa) break;
+                    }
+                }
+                // Fallback: cek lewat tabel users (Ion Auth) jika username berbeda dengan nis
+                if (!$siswa && $this->db->table_exists('users')) {
+                    $u_row = $this->db->get_where('users', ['username' => $username])->row();
+                    if ($u_row) {
+                        foreach (['username', 'nis', 'nisn', 'no_peserta'] as $kol) {
+                            if ($this->db->field_exists($kol, $tabel_siswa)) {
+                                $siswa = $this->db->get_where($tabel_siswa, [$kol => $u_row->username])->row();
+                                if ($siswa) break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ($siswa) {
+                $id_siswa = $siswa->id_siswa ?? $siswa->id ?? null;
+                if ($id_siswa && $this->db->table_exists('kelas_siswa')) {
+                    $ks = $this->db->where('id_siswa', $id_siswa)
+                        ->order_by('id_kelas_siswa', 'DESC')
+                        ->limit(1)
+                        ->get('kelas_siswa')->row();
+                    if ($ks) {
+                        $id_kelas = $ks->id_kelas;
+                    }
+                }
+            }
+        }
+
+        $tabel_bank = $this->db->table_exists('cbt_bank_soal') ? 'cbt_bank_soal' : ($this->db->table_exists('cbt_banksoal') ? 'cbt_banksoal' : '');
+
+        $this->db->select($tabel_jadwal . '.*');
+        if ($tabel_bank !== '') {
+            $this->db->select($tabel_bank . '.*');
+            if ($this->db->table_exists('master_mapel')) {
+                $this->db->select('master_mapel.nama_mapel');
+            }
+            $this->db->from($tabel_jadwal);
+            $this->db->join($tabel_bank, $tabel_jadwal . '.id_bank = ' . $tabel_bank . '.id_bank', 'left');
+            if ($this->db->table_exists('master_mapel')) {
+                $this->db->join('master_mapel', $tabel_bank . '.bank_mapel_id = master_mapel.id_mapel', 'left');
+            }
+        } else {
+            $this->db->from($tabel_jadwal);
+        }
+
+        // Ambil semua jadwal yang berstatus aktif ('1')
+        $this->db->where($tabel_jadwal . '.status', '1');
+        $this->db->order_by($tabel_jadwal . '.jam_ke', 'ASC');
+        $this->db->order_by($tabel_jadwal . '.id_jadwal', 'ASC');
+
+        // Filter peserta khusus (remidial)
+        if ($this->db->table_exists('cbt_jadwal_peserta')) {
+            if ($id_siswa !== null) {
+                $id_siswa_esc = $this->db->escape((string) $id_siswa);
+                $this->db->where("(
+                    NOT EXISTS (SELECT 1 FROM cbt_jadwal_peserta jp WHERE jp.id_jadwal = {$tabel_jadwal}.id_jadwal)
+                    OR EXISTS (SELECT 1 FROM cbt_jadwal_peserta jp WHERE jp.id_jadwal = {$tabel_jadwal}.id_jadwal AND jp.id_siswa = {$id_siswa_esc})
+                )", null, false);
+            } else {
+                $this->db->where("NOT EXISTS (SELECT 1 FROM cbt_jadwal_peserta jp WHERE jp.id_jadwal = {$tabel_jadwal}.id_jadwal)", null, false);
+            }
+        }
+
+        $semua_jadwal = $this->db->get()->result();
+
+        foreach ($semua_jadwal as $j) {
+            $is_khusus = false;
+            if ($id_siswa !== null && $this->db->table_exists('cbt_jadwal_peserta')) {
+                $cek_p = $this->db->where('id_jadwal', $j->id_jadwal)
+                    ->where('id_siswa', (string) $id_siswa)
+                    ->count_all_results('cbt_jadwal_peserta');
+                $is_khusus = ($cek_p > 0);
+            }
+
+            // Sembunyikan jadwal yang sudah selesai dikerjakan siswa ini
+            if ($id_siswa !== null && jadwal_sudah_selesai($id_siswa, $j->id_jadwal)) {
+                continue;
+            }
+
+            // Jika jadwal reguler, filter berdasarkan kelas bank soal
+            if (!$is_khusus && $id_kelas !== null && isset($j->bank_kelas) && !empty($j->bank_kelas)) {
+                $kelas_arr = @unserialize($j->bank_kelas);
+                if (is_array($kelas_arr)) {
+                    $cocok_kelas = false;
+                    foreach ($kelas_arr as $k_item) {
+                        $kid = is_array($k_item) ? ($k_item['kelas_id'] ?? '') : ($k_item->kelas_id ?? '');
+                        if ((string) $kid === (string) $id_kelas) {
+                            $cocok_kelas = true;
+                            break;
+                        }
+                    }
+                    if (!$cocok_kelas) {
+                        continue;
+                    }
+                }
+            }
+
+            $nama_tampilan = '';
+            if (!empty(trim((string) ($j->nama_mapel ?? '')))) {
+                $nama_tampilan = trim($j->nama_mapel);
+            } elseif (!empty(trim((string) ($j->bank_kode ?? '')))) {
+                $nama_tampilan = trim($j->bank_kode);
+            } elseif (!empty(trim((string) ($j->kode_banksoal ?? '')))) {
+                $nama_tampilan = trim($j->kode_banksoal);
+            } else {
+                $nama_tampilan = 'Ujian Aktif';
+            }
+
+            if ($is_khusus) {
+                $nama_tampilan .= ' (Remidial)';
+            }
+
+            $hasil[] = [
+                'id_jadwal'  => $j->id_jadwal,
+                'nama_mapel' => $nama_tampilan
+            ];
+        }
+
+        $this->output
+            ->set_content_type('application/json')
+            ->set_output(json_encode($hasil));
     }
 
     // =========================================================
@@ -98,6 +254,11 @@ class Login extends CI_Controller
 
             // Jadwal hari ini
             $this->db->where($tabel_jadwal . '.tgl_mulai', $hari_ini);
+
+            // Sembunyikan jadwal remidial khusus dari daftar awal sebelum username diisi
+            if ($this->db->table_exists('cbt_jadwal_peserta')) {
+                $this->db->where("NOT EXISTS (SELECT 1 FROM cbt_jadwal_peserta jp WHERE jp.id_jadwal = {$tabel_jadwal}.id_jadwal)", null, false);
+            }
 
             $semua_jadwal = $this->db->get()->result();
 

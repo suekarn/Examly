@@ -27,7 +27,6 @@
 <script src="<?= base_url() ?>/assets/plugins/chart.js/Chart.min.js"></script>
 <script src="<?= base_url() ?>/assets/plugins/chart.js/chartjs-plugin-labels.min.js"></script>
 <script src="<?= base_url() ?>/assets/plugins/jquery-knob/jquery.knob.min.js"></script>
-<script src="<?= base_url() ?>/assets/plugins/moment/moment.min.js"></script>
 <script src="<?= base_url() ?>/assets/plugins/moment/moment-with-locales.min.js"></script>
 <script src="<?= base_url() ?>/assets/plugins/tempusdominus-bootstrap-4/js/tempusdominus-bootstrap-4.min.js"></script>
 <script src="<?= base_url() ?>/assets/plugins/summernote/summernote-bs4.min.js"></script>
@@ -52,7 +51,8 @@
 
 <script src="<?= base_url() ?>/assets/adminlte/dist/js/adminlte.js"></script>
 <script src="<?= base_url() ?>/assets/adminlte/dist/js/pages/dashboard.js"></script>
-<script src="<?= base_url() ?>/assets/adminlte/dist/js/demo.js"></script>
+<!-- DIMATIKAN (hemat CPU): demo.js hanya skrip contoh AdminLTE. Aktifkan lagi bila ada yang hilang:
+<script src="<?= base_url() ?>/assets/adminlte/dist/js/demo.js"></script> -->
 <script src="<?= base_url() ?>/assets/plugins/jquery-datetimepicker/jquery.datetimepicker.full.js"></script>
 <script src="<?= base_url() ?>/assets/plugins/jquery-timeago/jquery.timeago.js" type="text/javascript"></script>
 <script src="<?= base_url() ?>/assets/app/js/show.toast.js"></script>
@@ -105,7 +105,7 @@
 
 </script>
 
-<script src="<?= site_url('updater/notice') ?>"></script>
+<script defer src="<?= site_url('updater/notice') ?>"></script>
 
 </body>
 

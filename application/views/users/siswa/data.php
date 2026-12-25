@@ -44,6 +44,9 @@
                             </div>
                             <div class="col-sm-12 col-md-6">
                                 <div class="dataTables_filter">
+                                    <select id="filter-kelas" class="custom-select custom-select-sm form-control form-control-sm mr-1" style="width:auto;display:inline-block;" data-toggle="tooltip" title="Filter kelas">
+                                        <option value="">Semua Kelas</option>
+                                    </select>
                                     <button id="btn-clear" type="button" class="btn btn-sm btn-light m-0" data-toggle="tooltip" title="hapus pencarian" disabled="disabled">
                                         <i class="fa fa-times"></i>
                                     </button>
@@ -160,6 +163,16 @@
             }
         };
         $pagination.twbsPagination(defaultOpts);
+
+        // Filter kelas
+        kelasList.forEach(function (k) {
+            $('#filter-kelas').append('<option value="' + k.id_kelas + '">' + escapeHtml(k.nama_kelas) + '</option>');
+        });
+        $('#filter-kelas').on('change', function () {
+            currentPage = 1;
+            $('#users_length').prop('disabled', this.value !== '');
+            loadSiswa();
+        });
 
         $('#users_length').change(function () {
             $('#pager-limit').val($(this).val());
@@ -532,8 +545,12 @@
     function loadSiswa() {
         $('#pager-page').val(currentPage);
         $('#loading').removeClass('d-none');
-        var cari = query != null ? '&search=' + query : ''
-        var dataPost = $('#pager').serialize() + cari;
+        var cari = query != null ? '&search=' + encodeURIComponent(query) : ''
+        var kelas = '&id_kelas=' + encodeURIComponent($('#filter-kelas').val() || '');
+        // Jika kelas dipilih: tampilkan semua siswa kelas itu dalam satu halaman (tanpa Next)
+        var pilihKelas = ($('#filter-kelas').val() || '') !== '';
+        var limitKirim = pilihKelas ? 1000 : $('#pager-limit').val();
+        var dataPost = $('#pager').serialize() + '&limit=' + limitKirim + cari + kelas;
         console.log('post', dataPost);
         $.ajax({
             url: base_url + 'usersiswa/list',
@@ -542,7 +559,10 @@
             success: function (data) {
                 $('#loading').addClass('d-none');
                 $('#input-search').val(data.search);
-                if (data.pages > 0) {
+                if (pilihKelas) {
+                    $pagination.twbsPagination('destroy');
+                    $pagination.addClass('d-none');
+                } else if (data.pages > 0) {
                     $pagination.removeClass('d-none');
                     $pagination.twbsPagination('destroy');
                     $pagination.twbsPagination($.extend({}, defaultOpts, {
@@ -575,7 +595,7 @@
                 html += `<tr>
                 <td class="text-center align-middle">
                     <input type="hidden" name="ids[]" value="${siswa.id_siswa}">
-                    ${Number((perPage * (currentPage - 1)) + (idx + 1))}</td>
+                    ${Number(($('#filter-kelas').val() ? 0 : perPage * (currentPage - 1)) + (idx + 1))}</td>
             <td class="align-middle">${siswa.nis}</td>
             <td>
                 <div class="media d-flex h-100">

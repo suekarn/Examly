@@ -1,32 +1,110 @@
 <?php
 $satuan = ["1" => ["SD", "MI"], "2" => ["SMP", "MTS"], "3" => ["SMA", "MA", "SMK"]];
 ?>
-<div class="content-wrapper bg-white pt-4">
-    <section class="content-header">
-        <div class="container-fluid">
-            <div class="row mb-2">
-                <div class="col-sm-6">
-                    <h1><?= $judul ?></h1>
-                </div>
-            </div>
-        </div>
-    </section>
+<style>
+    /* ===== Halaman Profil Sekolah (scoped: .set-page) ===== */
+    .content-wrapper.set-page { background: #f3f5fb !important; }
+    .set-page .hero {
+        position: relative; overflow: hidden; border-radius: 18px; padding: 28px 32px; color: #fff;
+        background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #db2777 120%);
+        box-shadow: 0 14px 34px rgba(79, 70, 229, .28); margin-bottom: 24px;
+    }
+    .set-page .hero:before, .set-page .hero:after {
+        content: ""; position: absolute; border-radius: 50%; background: rgba(255, 255, 255, .10);
+    }
+    .set-page .hero:before { width: 220px; height: 220px; right: -60px; top: -90px; }
+    .set-page .hero:after { width: 140px; height: 140px; right: 120px; bottom: -80px; }
+    .set-page .hero h1 { font-size: 1.6rem; font-weight: 700; margin: 0 0 4px; position: relative; z-index: 1; }
+    .set-page .hero p { margin: 0; opacity: .88; position: relative; z-index: 1; }
+    .set-page .hero .btn-save {
+        position: relative; z-index: 1; background: #fff; color: #4f46e5; font-weight: 700; border: 0;
+        border-radius: 12px; padding: 10px 22px; box-shadow: 0 6px 16px rgba(0, 0, 0, .18); transition: .2s;
+    }
+    .set-page .hero .btn-save:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(0, 0, 0, .25); }
 
+    .set-page .sec-card {
+        background: #fff; border: 0; border-radius: 16px; margin-bottom: 22px;
+        box-shadow: 0 4px 18px rgba(30, 41, 59, .07); overflow: hidden;
+    }
+    .set-page .sec-head {
+        display: flex; align-items: center; padding: 16px 22px; border-bottom: 1px solid #eef0f6;
+    }
+    .set-page .sec-icon {
+        width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+        color: #fff; margin-right: 14px; font-size: 1rem; flex-shrink: 0;
+    }
+    .set-page .ic-1 { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+    .set-page .ic-2 { background: linear-gradient(135deg, #06b6d4, #3b82f6); }
+    .set-page .ic-3 { background: linear-gradient(135deg, #f59e0b, #ef4444); }
+    .set-page .ic-4 { background: linear-gradient(135deg, #10b981, #14b8a6); }
+    .set-page .sec-head h5 { margin: 0; font-size: 1.02rem; font-weight: 700; color: #1e293b; }
+    .set-page .sec-head small { color: #94a3b8; }
+    .set-page .sec-body { padding: 22px 22px 6px; }
+
+    .set-page label { font-size: .8rem; font-weight: 600; color: #475569; margin-bottom: 6px; letter-spacing: .2px; }
+    .set-page .form-control, .set-page .input-group-text {
+        border-radius: 10px; border: 1.5px solid #e2e8f0; background: #f8fafc; min-height: 42px; transition: .2s;
+    }
+    .set-page .input-group > .form-control { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+    .set-page .input-group-text { border-top-right-radius: 0; border-bottom-right-radius: 0; color: #64748b; font-weight: 600; }
+    .set-page .form-control:focus {
+        background: #fff; border-color: #6366f1; box-shadow: 0 0 0 4px rgba(99, 102, 241, .14);
+    }
+    .set-page textarea.form-control { resize: vertical; }
+
+    .set-page .upload-box {
+        border: 2px dashed #dbe1ee; border-radius: 14px; padding: 14px; background: #fafbff; transition: .2s; height: 100%;
+    }
+    .set-page .upload-box:hover { border-color: #818cf8; background: #f5f6ff; }
+    .set-page .upload-box .dropify-wrapper { border-radius: 10px; border: 1.5px solid #e2e8f0; height: 190px; }
+
+    .set-page .save-bar {
+        position: sticky; bottom: 12px; z-index: 20; display: flex; justify-content: flex-end; margin: 4px 0 22px;
+    }
+    .set-page .save-bar .btn {
+        border: 0; border-radius: 14px; padding: 12px 30px; font-weight: 700; color: #fff;
+        background: linear-gradient(135deg, #4f46e5, #7c3aed); box-shadow: 0 10px 26px rgba(79, 70, 229, .38); transition: .2s;
+    }
+    .set-page .save-bar .btn:hover { transform: translateY(-2px); color: #fff; }
+
+    @media (max-width: 767px) {
+        .set-page .hero { padding: 22px 20px; }
+        .set-page .hero .btn-save { margin-top: 14px; width: 100%; }
+        .set-page .sec-body { padding: 18px 16px 2px; }
+    }
+</style>
+
+<div class="content-wrapper set-page pt-4">
     <section class="content">
         <div class="container-fluid">
-            <div class="card my-shadow">
-                <div class="card-header">
-                    <div class="card-title">
-                        <h6>Setting</h6>
+
+            <!-- Banner -->
+            <div class="hero">
+                <div class="row align-items-center">
+                    <div class="col-md-8">
+                        <h1><i class="fa fa-school mr-2"></i><?= $judul ?></h1>
+                        <p>Atur identitas sekolah, alamat, kontak, serta logo yang tampil di aplikasi dan dokumen.</p>
                     </div>
-                    <div class="card-tools">
-                        <button class="btn btn-primary btn-sm" onclick="submitSetting()">
-                            <i class="fa fa-plus mr-1"></i>Simpan
+                    <div class="col-md-4 text-md-right">
+                        <button type="button" class="btn btn-save" onclick="submitSetting()">
+                            <i class="fa fa-save mr-1"></i>Simpan Pengaturan
                         </button>
                     </div>
                 </div>
-                <div class="card-body">
-                    <?= form_open('', array('id' => 'savesetting')) ?>
+            </div>
+
+            <?= form_open('', array('id' => 'savesetting')) ?>
+
+            <!-- Identitas -->
+            <div class="sec-card">
+                <div class="sec-head">
+                    <div class="sec-icon ic-1"><i class="fa fa-id-card"></i></div>
+                    <div>
+                        <h5>Identitas Sekolah</h5>
+                        <small>Nama aplikasi, nama sekolah, dan data pokok</small>
+                    </div>
+                </div>
+                <div class="sec-body">
                     <div class="row">
                         <div class="col-md-6 mb-4">
                             <label>Nama Aplikasi *</label>
@@ -80,10 +158,24 @@ $satuan = ["1" => ["SD", "MI"], "2" => ["SMP", "MTS"], "3" => ["SMA", "MA", "SMK
                                 <?php endforeach; ?>
                             </select>
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Alamat -->
+            <div class="sec-card">
+                <div class="sec-head">
+                    <div class="sec-icon ic-2"><i class="fa fa-map-marker-alt"></i></div>
+                    <div>
+                        <h5>Alamat Sekolah</h5>
+                        <small>Lokasi lengkap sekolah</small>
+                    </div>
+                </div>
+                <div class="sec-body">
+                    <div class="row">
                         <div class="col-md-4 mb-4">
                             <label>Alamat *</label>
-                            <br>
-                            <textarea class="w-100 p-2 required" name="alamat" rows="5"
+                            <textarea class="form-control required" name="alamat" rows="5"
                                       required><?= $setting->alamat ?></textarea>
                         </div>
                         <div class="col-md-8">
@@ -100,12 +192,13 @@ $satuan = ["1" => ["SD", "MI"], "2" => ["SMP", "MTS"], "3" => ["SMA", "MA", "SMK
                                 </div>
                                 <div class="col-md-5 mb-4">
                                     <label>Kabupaten/Kota *</label>
-                                    <input type="text" name="kota" class="form-control required" value="<?= $setting->kota ?>"
-                                           required>
+                                    <input type="text" name="kota" class="form-control required"
+                                           value="<?= $setting->kota ?>" required>
                                 </div>
                                 <div class="col-md-2 mb-4">
                                     <label>Kode Pos</label>
-                                    <input type="number" name="kode_pos" class="form-control" value="<?= $setting->kode_pos ?>">
+                                    <input type="number" name="kode_pos" class="form-control"
+                                           value="<?= $setting->kode_pos ?>">
                                 </div>
                                 <div class="col-md-5 mb-4">
                                     <label>Provinsi *</label>
@@ -114,6 +207,21 @@ $satuan = ["1" => ["SD", "MI"], "2" => ["SMP", "MTS"], "3" => ["SMA", "MA", "SMK
                                 </div>
                             </div>
                         </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Kontak & Kepala Sekolah -->
+            <div class="sec-card">
+                <div class="sec-head">
+                    <div class="sec-icon ic-3"><i class="fa fa-address-book"></i></div>
+                    <div>
+                        <h5>Kontak &amp; Kepala Sekolah</h5>
+                        <small>Cara menghubungi sekolah dan pejabat penanda tangan</small>
+                    </div>
+                </div>
+                <div class="sec-body">
+                    <div class="row">
                         <div class="col-md-3 mb-4">
                             <label>Faksimili</label>
                             <input type="text" name="fax" class="form-control" value="<?= $setting->fax ?>">
@@ -135,53 +243,80 @@ $satuan = ["1" => ["SD", "MI"], "2" => ["SMP", "MTS"], "3" => ["SMA", "MA", "SMK
                                 <input type="number" name="tlp" class="form-control" value="<?= $setting->telp ?>">
                             </div>
                         </div>
-                        <div class="col-md-5 mb-4">
+                        <div class="col-md-7 mb-4">
                             <label>Kepala Sekolah *</label>
                             <input type="text" name="kepsek" class="form-control required"
                                    value="<?= $setting->kepsek ?>" required>
                         </div>
-                        <div class="col-md-3 mb-4">
+                        <div class="col-md-5 mb-4">
                             <label>NIP</label>
                             <input type="number" name="nip" class="form-control" value="<?= $setting->nip ?>">
                         </div>
                     </div>
-                    <?= form_close() ?>
+                </div>
+            </div>
+
+            <?= form_close() ?>
+
+            <!-- Logo & Tanda tangan -->
+            <div class="sec-card">
+                <div class="sec-head">
+                    <div class="sec-icon ic-4"><i class="fa fa-images"></i></div>
+                    <div>
+                        <h5>Logo &amp; Tanda Tangan</h5>
+                        <small>Format JPG/PNG, maksimal 2 MB. Gambar langsung terunggah saat dipilih.</small>
+                    </div>
+                </div>
+                <div class="sec-body">
                     <div class="row">
-                        <div class="col-md-4">
-                            <?= form_open_multipart('', array('id' => 'set-tandatangan')) ?>
-                            <div class="form-group pb-2">
-                                <label for="logo-kiri">Tandatangan</label>
-                                <input type="file" id="tanda-tangan" name="logo" class="dropify"
-                                       data-max-file-size-preview="2M" data-allowed-file-extensions="jpg jpeg png"
-                                       data-default-file="<?= base_url() . $setting->tanda_tangan ?>"/>
+                        <div class="col-md-4 mb-4">
+                            <div class="upload-box">
+                                <?= form_open_multipart('', array('id' => 'set-tandatangan')) ?>
+                                <div class="form-group mb-0">
+                                    <label for="tanda-tangan"><i class="fa fa-signature mr-1"></i>Tandatangan</label>
+                                    <input type="file" id="tanda-tangan" name="logo" class="dropify"
+                                           data-max-file-size-preview="2M" data-allowed-file-extensions="jpg jpeg png"
+                                           data-default-file="<?= base_url() . $setting->tanda_tangan ?>"/>
+                                </div>
+                                <?= form_close() ?>
                             </div>
-                            <?= form_close() ?>
                         </div>
-                        <div class="col-md-4">
-                            <?= form_open_multipart('', array('id' => 'set-logo-kiri')) ?>
-                            <div class="form-group pb-2">
-                                <label for="logo-kiri">Logo Kiri / Logo Aplikasi</label>
-                                <input type="file" id="logo-kiri" name="logo" class="dropify"
-                                       data-max-file-size-preview="2M"
-                                       data-allowed-file-extensions="jpg jpeg png"
-                                       data-default-file="<?= base_url() . $setting->logo_kiri ?>"/>
+                        <div class="col-md-4 mb-4">
+                            <div class="upload-box">
+                                <?= form_open_multipart('', array('id' => 'set-logo-kiri')) ?>
+                                <div class="form-group mb-0">
+                                    <label for="logo-kiri"><i class="fa fa-image mr-1"></i>Logo Kiri / Logo Aplikasi</label>
+                                    <input type="file" id="logo-kiri" name="logo" class="dropify"
+                                           data-max-file-size-preview="2M"
+                                           data-allowed-file-extensions="jpg jpeg png"
+                                           data-default-file="<?= base_url() . $setting->logo_kiri ?>"/>
+                                </div>
+                                <?= form_close() ?>
                             </div>
-                            <?= form_close() ?>
                         </div>
-                        <div class="col-md-4">
-                            <?= form_open_multipart('', array('id' => 'set-logo-kanan')) ?>
-                            <div class="form-group pb-2">
-                                <label for="logo-kanan">Logo Kanan</label>
-                                <input type="file" id="logo-kanan" name="logo" class="dropify"
-                                       data-max-file-size-preview="2M"
-                                       data-allowed-file-extensions="jpg jpeg png"
-                                       data-default-file="<?= base_url() . $setting->logo_kanan ?>"/>
+                        <div class="col-md-4 mb-4">
+                            <div class="upload-box">
+                                <?= form_open_multipart('', array('id' => 'set-logo-kanan')) ?>
+                                <div class="form-group mb-0">
+                                    <label for="logo-kanan"><i class="fa fa-image mr-1"></i>Logo Kanan</label>
+                                    <input type="file" id="logo-kanan" name="logo" class="dropify"
+                                           data-max-file-size-preview="2M"
+                                           data-allowed-file-extensions="jpg jpeg png"
+                                           data-default-file="<?= base_url() . $setting->logo_kanan ?>"/>
+                                </div>
+                                <?= form_close() ?>
                             </div>
-                            <?= form_close() ?>
                         </div>
                     </div>
                 </div>
             </div>
+
+            <div class="save-bar">
+                <button type="button" class="btn" onclick="submitSetting()">
+                    <i class="fa fa-save mr-1"></i>Simpan Pengaturan
+                </button>
+            </div>
+
         </div>
     </section>
 </div>
@@ -358,9 +493,7 @@ $satuan = ["1" => ["SD", "MI"], "2" => ["SMP", "MTS"], "3" => ["SMA", "MA", "SMK
             if (input.files && input.files[0]) {
                 var reader = new FileReader();
                 reader.onload = function (e) {
-                    //style="font-family: 'Times New Roman'; font-size: 10pt; background: url('<?=base_url('assets/img/user.jpg')?>') no-repeat center; background-size: 100px 60px
                     $('#prev-tandatangan').css({'background': 'url(' + e.target.result + ') no-repeat center'}, {'font-family': 'Times New Roman'}, {'font-size': '10pt'}, {'background-size': '100px 60px'});
-                    //$('#prev-tandatangan').attr('src', e.target.result);
                 };
                 reader.readAsDataURL(input.files[0]);
 
@@ -382,13 +515,10 @@ $satuan = ["1" => ["SD", "MI"], "2" => ["SMP", "MTS"], "3" => ["SMA", "MA", "SMK
                 success: function (data) {
                     if (data.src.includes('kanan')) {
                         logoKanan = data.src;
-                        //console.log('kanan', data.src);
                     } else if (data.src.includes('kiri')) {
                         logoKiri = data.src;
-                        //console.log('kiri', data.src);
                     } else if (data.src.includes('tanda')) {
                         tandatangan = data.src;
-                        //console.log('tandatangan', data.src);
                     }
                 },
                 error: function (e) {

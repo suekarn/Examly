@@ -116,6 +116,7 @@ class Auth extends CI_Controller {
             $is_admin   = $this->ion_auth->is_admin();
             $is_guru    = $this->ion_auth->in_group("guru");
             $identity   = $this->input->post('identity', TRUE);
+            $id_ujian   = $this->input->post('id_ujian', TRUE);
 
             if ($role_akses === 'siswa' && ($is_admin || $is_guru)) {
                 $this->ion_auth->logout();
@@ -149,9 +150,65 @@ class Auth extends CI_Controller {
                 return;
             }
 
+            // === CEK PESERTA KHUSUS (REMIDIAL) ===
+            if (!$is_admin && !$is_guru && !empty($id_ujian) && $this->db->table_exists('cbt_jadwal_peserta')) {
+                $ada_khusus = $this->db->where('id_jadwal', $id_ujian)->count_all_results('cbt_jadwal_peserta');
+                if ($ada_khusus > 0) {
+                    $user = $this->ion_auth->user()->row();
+                    $siswa_row = null;
+                    foreach (['username', 'nis', 'nisn', 'no_peserta'] as $kol) {
+                        if ($this->db->field_exists($kol, 'master_siswa')) {
+                            $siswa_row = $this->db->get_where('master_siswa', [$kol => $user->username])->row();
+                            if ($siswa_row) break;
+                        }
+                    }
+                    $id_siswa_cek = $siswa_row ? ($siswa_row->id_siswa ?? '') : '';
+                    $boleh = ($id_siswa_cek !== '')
+                        ? $this->db->where('id_jadwal', $id_ujian)->where('id_siswa', $id_siswa_cek)->count_all_results('cbt_jadwal_peserta')
+                        : 0;
+                    if ($boleh == 0) {
+                        $this->ion_auth->logout();
+                        $this->_catat_login($identity, 'gagal', 'Tidak terdaftar sebagai peserta remidial jadwal #' . $id_ujian);
+                        $this->output_json([
+                            "status" => false,
+                            "failed" => "Anda tidak terdaftar sebagai peserta pada jadwal ujian/remidial ini!"
+                        ]);
+                        return;
+                    }
+                }
+            }
+
+            // === TOLAK JADWAL YANG SUDAH SELESAI DIKERJAKAN ===
+            if (!$is_admin && !$is_guru && !empty($id_ujian)) {
+                $this->load->helper('jadwal_selesai');
+                $user_cek = $this->ion_auth->user()->row();
+                $id_siswa_selesai = '';
+                foreach (['username', 'nis', 'nisn', 'no_peserta'] as $kol) {
+                    if ($this->db->field_exists($kol, 'master_siswa')) {
+                        $row_s = $this->db->get_where('master_siswa', [$kol => $user_cek->username])->row();
+                        if ($row_s) {
+                            $id_siswa_selesai = $row_s->id_siswa ?? '';
+                            break;
+                        }
+                    }
+                }
+                if ($id_siswa_selesai !== '' && jadwal_sudah_selesai($id_siswa_selesai, $id_ujian)) {
+                    $this->ion_auth->logout();
+                    $this->_catat_login($identity, 'gagal', 'Jadwal #' . $id_ujian . ' sudah selesai dikerjakan');
+                    $this->output_json([
+                        "status" => false,
+                        "failed" => "Ujian ini sudah Anda selesaikan."
+                    ]);
+                    return;
+                }
+            }
+
             // Siswa login baru: cabut izin keluar lama (tombol Keluar di aplikasi ujian)
             if (!$is_admin && !$is_guru) {
                 $this->_reset_izin_keluar();
+                if (!empty($id_ujian)) {
+                    $this->session->set_userdata('id_jadwal_aktif', $id_ujian);
+                }
             }
 
             $status = true;

@@ -13,6 +13,56 @@ $YB = isset($convert) ? $convert['yb'] : 60;
 
 $colWidth = '';
 $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
+
+// Pengaman: cegah fatal error yang memotong output halaman (tabel jadi hilang)
+$kelas_selected  = isset($kelas_selected) ? $kelas_selected : null;
+$jadwal_selected = isset($jadwal_selected) ? $jadwal_selected : null;
+$siswas = (isset($siswas) && (is_array($siswas) || $siswas instanceof Countable)) ? $siswas : [];
+if (!isset($info) || !is_object($info)) {
+    $siswas = [];
+}
+
+// Hapus duplikat siswa (id_siswa sama) agar baris/nomor tidak ganda dan live-refresh tidak error
+$siswaUnik = [];
+foreach ($siswas as $swTmp) {
+    if (!isset($siswaUnik[$swTmp->id_siswa])) {
+        $siswaUnik[$swTmp->id_siswa] = $swTmp;
+    }
+}
+$siswas = array_values($siswaUnik);
+unset($siswaUnik, $swTmp);
+
+// Ranking otomatis (dihitung sekali di server, tanpa JS tambahan).
+// Hanya siswa yang sudah SELESAI. Nilai sama = peringkat sama (1,1,3,...).
+// Ubah ke false jika ingin siswa yang masih mengerjakan ikut diranking sementara.
+$rankHanyaSelesai = false;
+$rankMap = [];
+$rankSkor = [];
+foreach ($siswas as $swTmp) {
+    if (strpos((string) $swTmp->mulai_ujian, '-') !== false) { continue; }
+    $swSelesai = strpos((string) $swTmp->lama_ujian, 'fa-check') !== false;
+    if ($rankHanyaSelesai && !$swSelesai) { continue; }
+    $rankSkor[$swTmp->id_siswa] = round((float) $swTmp->skor_total, 2);
+}
+arsort($rankSkor, SORT_NUMERIC);
+$rankPos = 0; $rankPrev = null; $rankNow = 0;
+foreach ($rankSkor as $rid => $rskor) {
+    $rankPos++;
+    if ($rankPrev === null || $rskor != $rankPrev) { $rankNow = $rankPos; $rankPrev = $rskor; }
+    $rankMap[$rid] = $rankNow;
+}
+unset($rankSkor, $rankPos, $rankPrev, $rankNow, $rid, $rskor, $swTmp, $swSelesai);
+
+// Urutkan tabel: ranking tertinggi di atas; yang belum punya ranking tetap di bawah (urutan awal dijaga).
+$urutAwal = [];
+foreach ($siswas as $i => $swTmp) { $urutAwal[$swTmp->id_siswa] = $i; }
+usort($siswas, function ($a, $b) use ($rankMap, $urutAwal) {
+    $ra = isset($rankMap[$a->id_siswa]) ? $rankMap[$a->id_siswa] : PHP_INT_MAX;
+    $rb = isset($rankMap[$b->id_siswa]) ? $rankMap[$b->id_siswa] : PHP_INT_MAX;
+    if ($ra !== $rb) { return $ra < $rb ? -1 : 1; }
+    return $urutAwal[$a->id_siswa] - $urutAwal[$b->id_siswa];
+});
+unset($urutAwal, $swTmp, $i);
 ?>
 
 <style>
@@ -22,25 +72,27 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
        (mode malam aktif lewat class "dark-mode" milik AdminLTE pada <body>). */
     :root {
         --p-navy: #14264a;          /* latar header tabel & tombol utama */
-        --p-head: #14264a;          /* teks judul / nama */
+        --p-th-bg: #e2e9f4;
+        --p-th-text: #000000;
+        --p-head: #000000;          /* teks judul / nama */
         --p-blue: #2456a6;          /* garis fokus & hover */
         --p-blue-text: #2456a6;     /* teks aksen biru */
-        --p-blue-soft: #e9f0fb;
-        --p-blue-line: #cfdcf3;
-        --p-blue-hover: #d4e3fa;
+        --p-blue-soft: #e1eaf7;
+        --p-blue-line: #c4d3ea;
+        --p-blue-hover: #d0def3;
         --p-gold: #c99a2e;
         --p-gold-text: #8a5f06;
-        --p-ink: #1f2c44;
-        --p-table-text: #2f3f58;
-        --p-muted: #6b7a92;
-        --p-line: #e2e8f1;
-        --p-row-line: #edf1f7;
-        --p-input-line: #d5deea;
-        --p-bg: #f2f5fa;
-        --p-surface: #ffffff;
-        --p-surface-2: #f8faff;
-        --p-stripe: #f7f9fd;
-        --p-hover: #eaf1fc;
+        --p-ink: #000000;
+        --p-table-text: #000000;
+        --p-muted: #222222;
+        --p-line: #d9e0ea;
+        --p-row-line: #e2e7ef;
+        --p-input-line: #ccd5e2;
+        --p-bg: #edf0f5;
+        --p-surface: #f8f9fc;
+        --p-surface-2: #f0f3f8;
+        --p-stripe: #f2f4f9;
+        --p-hover: #e5edf8;
         --p-flash: #fff3c4;
         --p-overlay: rgba(255, 255, 255, .8);
         --p-shadow: rgba(20, 38, 74, .06);
@@ -69,6 +121,8 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
     html[data-bs-theme="dark"],
     body[data-theme="dark"] {
         --p-navy: #1f3a6e;
+        --p-th-bg: #24395e;
+        --p-th-text: #e8eefb;
         --p-head: #e8eefb;
         --p-blue: #5b8fe0;
         --p-blue-text: #8db6f5;
@@ -270,14 +324,14 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
         font-size: .85rem;
     }
     #table-status thead th {
-        background: var(--p-navy) !important;
-        color: #fff !important;
+        background: var(--p-th-bg) !important;
+        color: var(--p-th-text) !important;
         border: 0 !important;
-        border-right: 1px solid rgba(255, 255, 255, .12) !important;
-        border-bottom: 1px solid rgba(255, 255, 255, .12) !important;
-        padding: 11px 8px;
+        border-right: 1px solid var(--p-line) !important;
+        border-bottom: 2px solid var(--p-blue-line) !important;
+        padding: 12px 8px;
         font-size: .72rem;
-        font-weight: 800;
+        font-weight: 700;
         letter-spacing: .07em;
         text-transform: uppercase;
         white-space: nowrap;
@@ -296,7 +350,7 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
     #table-status tbody tr:last-child td { border-bottom: 0 !important; }
     #table-status td:nth-child(2) {
         color: var(--p-head);
-        font-weight: 700;
+        font-weight: 600;
         min-width: 160px;
         text-align: left !important;
     }
@@ -327,12 +381,12 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
     #table-status td.siswa-skor-total + td b { color: var(--p-gold-text); font-weight: 800; }
 
     /* ---------- Kolom aksi ---------- */
-    #table-status .kolom-aksi { min-width: 170px; white-space: nowrap; }
+    #table-status .kolom-aksi { min-width: 210px; white-space: nowrap; }
     #table-status .kolom-aksi .btn {
-        min-height: 30px;
-        padding: 4px 11px !important;
+        min-height: 38px;
+        padding: 8px 20px !important;
         border-radius: 999px;
-        font-size: .74rem !important;
+        font-size: .95rem !important;
         font-weight: 700 !important;
     }
     #table-status .kolom-aksi .btn-success,
@@ -348,6 +402,40 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
     }
     #table-status .kolom-aksi .btn:hover { background: var(--p-blue-hover) !important; }
     #table-status .kolom-aksi .btn.disabled { opacity: .45; }
+
+    /* ---------- Kartu ringkasan ---------- */
+    .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 4px 0 18px; clear: both; }
+    .stat-card { background: var(--p-surface-2); border: 1px solid var(--p-line); border-left: 4px solid var(--p-blue); border-radius: 12px; padding: 11px 14px; }
+    .stat-card .stat-label { display: block; font-size: .68rem; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--p-muted); }
+    .stat-card b { display: block; margin-top: 2px; font-size: 1.5rem; font-weight: 700; line-height: 1.2; color: var(--p-head); }
+    .stat-card.s-belum   { border-left-color: var(--p-muted); }
+    .stat-card.s-kerja   { border-left-color: var(--p-gold); }
+    .stat-card.s-selesai { border-left-color: var(--p-ok); }
+
+    /* ---------- Baris siswa ---------- */
+    #table-status tbody td { padding: 11px 10px !important; }
+    #table-status tr.row-belum td { color: var(--p-muted); }
+    #table-status tr.row-belum td:nth-child(2) { color: var(--p-muted); font-weight: 600; }
+    #table-status tr.row-belum td:nth-child(n+4):not(.kolom-aksi):not(.no-soal-siswa)::after { content: "\2013"; color: var(--p-ink); font-size: 1.3rem; opacity: .55; }
+    #table-status tr.row-kerja   td:first-child { box-shadow: inset 4px 0 0 var(--p-gold); }
+    #table-status tr.row-selesai td:first-child { box-shadow: inset 4px 0 0 var(--p-ok); }
+    .st { display: inline-block; padding: 6px 16px; border-radius: 999px; font-size: .95rem; font-weight: 600; }
+    .st-belum { background: var(--p-blue-soft); color: var(--p-muted); }
+
+    /* Warna nilai akhir (hanya setelah siswa selesai) */
+    #table-status td.siswa-skor-total.skor-hi  b { background: var(--p-succ-bg); color: var(--p-succ-text); }
+    #table-status td.siswa-skor-total.skor-mid b { background: var(--p-warn-bg); color: var(--p-warn-text); }
+    #table-status td.siswa-skor-total.skor-lo  b { background: var(--p-dang-bg); color: var(--p-dang-text); }
+
+    /* ---------- Semua tulisan tabel hitam (mode malam otomatis terang) ---------- */
+    #table-status .text-success,
+    #table-status .text-danger,
+    #table-status .text-info,
+    #table-status td.siswa-skor-total + td b,
+    #table-status td.siswa-skor-total.skor-hi b,
+    #table-status td.siswa-skor-total.skor-mid b,
+    #table-status td.siswa-skor-total.skor-lo b { color: var(--p-ink) !important; }
+    .st-belum { color: var(--p-ink); }
 
     /* ---------- Efek update live (sekali, ringan) ---------- */
     .score-updated { animation: score-highlight .7s ease-out 1; }
@@ -499,6 +587,7 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                     if (count($siswas) > 0) :
                         $cols = [$info->tampil_pg, $info->tampil_kompleks, $info->tampil_jodohkan, $info->tampil_isian, $info->tampil_esai];
                         $cols = array_filter($cols);
+                        reset($cols);
                         $rows = count($cols) > 1 ? 1 : 2;
 
                         $colWidth = '5,40,15,15';
@@ -508,9 +597,32 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                         $colWidth .= ',10,10,10';
 
                         $totalSoal = $info->tampil_pg + $info->tampil_kompleks + $info->tampil_jodohkan + $info->tampil_isian + $info->tampil_esai;
+
+                        // Statistik untuk kartu ringkasan
+                        $st_belum = 0; $st_kerja = 0; $st_selesai = 0; $st_sum = 0; $st_n = 0; $st_max = null; $st_min = null;
+                        foreach ($siswas as $sw) {
+                            if (strpos((string) $sw->mulai_ujian, '-') !== false) { $st_belum++; continue; }
+                            $sudahSelesai = strpos((string) $sw->lama_ujian, 'fa-check') !== false;
+                            if ($sudahSelesai) { $st_selesai++; } else { $st_kerja++; }
+                            // Rata-rata & tertinggi: siswa selesai (dan yang masih mengerjakan jika $rankHanyaSelesai = false)
+                            if ($sudahSelesai || !$rankHanyaSelesai) {
+                                $v = round((float) $sw->skor_total, 2);
+                                $st_sum += $v; $st_n++;
+                                if ($st_max === null || $v > $st_max) { $st_max = $v; }
+                                if ($st_min === null || $v < $st_min) { $st_min = $v; }
+                            }
+                        }
                         ?>
                         
-                        <div id="info" class="mt-5">
+                        <div id="stat-cards" class="stat-grid">
+                            <div class="stat-card"><span class="stat-label">Total siswa</span><b><?= count($siswas) ?></b></div>
+                            <div class="stat-card s-belum"><span class="stat-label">Belum mulai</span><b><?= $st_belum ?></b></div>
+                            <div class="stat-card s-kerja"><span class="stat-label">Mengerjakan</span><b><?= $st_kerja ?></b></div>
+                            <div class="stat-card s-selesai"><span class="stat-label">Selesai</span><b><?= $st_selesai ?></b></div>
+                            <div class="stat-card"><span class="stat-label">Rata-rata</span><b><?= $st_n > 0 ? number_format($st_sum / $st_n, 1) : '&ndash;' ?></b></div>
+                            <div class="stat-card"><span class="stat-label">Tertinggi</span><b><?= $st_max !== null ? $st_max : '&ndash;' ?></b></div>
+                        </div>
+                        <div id="info" class="mt-3">
                             <div id="info-ujian"></div>
                             <?= form_open('', array('id' => 'koreksi-semua')) ?>
                             <table class="table table-bordered table-striped" id="table-status" data-cols-width="<?= $colWidth ?>">
@@ -557,7 +669,7 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                                             data-fill-color="b8daff"
                                             data-a-v="middle" data-a-h="center" data-b-a-s="thin" data-f-bold="true"
                                             style="border: 1px solid black;border-collapse: collapse; text-align: center;">
-                                            Skor <?= count($cols) > 1 ? "" : $cols_name[array_key_first($cols)] ?>
+                                            Skor <?= count($cols) > 1 ? "" : (isset($cols_name[key($cols)]) ? $cols_name[key($cols)] : '') ?>
                                         </th>
                                         <th colspan="2" class="text-center align-middle bg-blue" data-fill-color="b8daff"
                                             data-a-v="middle" data-a-h="center" data-b-a-s="thin" data-f-bold="true"
@@ -649,25 +761,32 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                                 $no = 1;
                                 foreach ($siswas as $siswa) :
                                     $idSiswa = $siswa->id_siswa;
-                                    $disable = strpos($siswa->mulai_ujian, '-') !== false;
+                                    $disable = strpos((string) $siswa->mulai_ujian, '-') !== false;
                                     $disabled = $disable ? 'disabled' : '';
+                                    $selesai = !$disable && strpos((string) $siswa->lama_ujian, 'fa-check') !== false;
+                                    $rowClass = $disable ? 'row-belum' : ($selesai ? 'row-selesai' : 'row-kerja');
+                                    $tt = round((float) $siswa->skor_total, 2);
+                                    $skorClass = $selesai ? ($tt >= 80 ? ' skor-hi' : ($tt >= 60 ? ' skor-mid' : ' skor-lo')) : '';
+                                    $parts = preg_split('/\s+/', trim((string) $siswa->nama));
+                                    $ini = strtoupper(substr($parts[0], 0, 1)) . (isset($parts[1]) ? strtoupper(substr($parts[1], 0, 1)) : '');
+                                    $hue = ((int) $idSiswa * 47) % 360;
                                     ?>
-                                    <tr id="siswa-<?= $idSiswa ?>">
+                                    <tr id="siswa-<?= $idSiswa ?>" class="<?= $rowClass ?>">
                                         <td class="text-center align-middle" data-a-v="middle" data-a-h="center"
                                             data-b-a-s="thin"
                                             style="border: 1px solid black;border-collapse: collapse; text-align: center;"> <?= $no ?> </td>
-                                        <td class="align-middle" data-a-v="middle" data-b-a-s="thin"
-                                            style="border: 1px solid black;border-collapse: collapse; padding: 2px 6px"> <?= $siswa->nama ?> </td>
+                                        <td class="align-middle" data-a-v="middle" data-b-a-s="thin" data-ini="<?= $ini ?>"
+                                            style="--h: <?= $hue ?>; border: 1px solid black;border-collapse: collapse; padding: 2px 6px"> <?= $siswa->nama ?> </td>
                                         <td class="text-center align-middle" data-a-v="middle" data-a-h="center"
                                             data-b-a-s="thin"
-                                            style="border: 1px solid black;border-collapse: collapse; text-align: center;"><?= $siswa->mulai_ujian ?></td>
+                                            style="border: 1px solid black;border-collapse: collapse; text-align: center;"><?= $disable ? '<span class="st st-belum">Belum mulai</span>' : $siswa->mulai_ujian ?></td>
                                         <td class="text-center align-middle" data-a-v="middle" data-a-h="center"
                                             data-b-a-s="thin"
                                             style="border: 1px solid black;border-collapse: collapse; text-align: center;"><?= $siswa->lama_ujian ?></td>
                                         <?php
                                         $benar_pg = 0;
                                         $salah_pg = 0;
-                                        foreach ($siswa->jawaban_pg as $num => $jwb) :
+                                        foreach ((array) $siswa->jawaban_pg as $num => $jwb) :
                                             if ($jwb['benar']) {
                                                 $bg = 'data-fill-color="00E676"';
                                                 $benar_pg++;
@@ -728,10 +847,10 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                                                 <b> <?= $disable ? '' : $siswa->skor_essai ?> </b></td>
                                         <?php endif; ?>
 
-                                        <td class="text-center align-middle siswa-skor-total" data-a-v="middle" data-a-h="center"
+                                        <td class="text-center align-middle siswa-skor-total<?= $skorClass ?>" data-a-v="middle" data-a-h="center"
                                             data-b-a-s="thin"
                                             style="border: 1px solid black;border-collapse: collapse; text-align: center;">
-                                            <b> <?= $disable ? '' : round($siswa->skor_total, 2) ?> </b></td>
+                                            <b><?= $disable ? '' : round($siswa->skor_total, 2) ?></b></td>
                                         <td class="text-center align-middle" data-a-v="middle" data-a-h="center"
                                             data-b-a-s="thin"
                                             style="border: 1px solid black;border-collapse: collapse; text-align: center;">
@@ -743,11 +862,13 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                                             style="border: 1px solid black;border-collapse: collapse; text-align: center; vertical-align: middle;">
                                             <div class="btn-group" style="gap: 4px; display: inline-flex; align-items: center;">
                                                 <!-- TOMBOL KOREKSI -->
+                                                <?php if (!$disable) : ?>
                                                 <button type="button" class="btn btn-xs bg-success <?= $disabled ?>"
                                                         onclick="lihatJawaban(<?= $siswa->id_siswa ?>)"
                                                         data-toggle="tooltip" title="Detail Jawaban Siswa" <?= $disabled ?> style="padding: 4px 8px; font-size: 12px; font-weight: 600;">
                                                     Koreksi
                                                 </button>
+                                                <?php endif; ?>
 
                                                 <!-- TOMBOL EDIT SOAL (DI SAMPING KOREKSI) -->
                                                 <?php 
@@ -762,7 +883,8 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                                                     <i class="fa fa-pencil"></i> Edit
                                                 </a>
                                                 
-                                                <?php if (isset($siswa->dikoreksi) && $siswa->dikoreksi === '1') : ?>
+                                                <?php if ($disable) : ?>
+                                                <?php elseif (isset($siswa->dikoreksi) && $siswa->dikoreksi === '1') : ?>
                                                     <i title="Sudah dikoreksi" class="fa fa-check-circle text-green ml-1"></i>
                                                 <?php else: ?>
                                                     <i title="Belum dikoreksi" class="fa fa-warning text-warning ml-1"></i>
@@ -776,6 +898,12 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                                     </tbody>
                                 </table>
                                 <?= form_close() ?>
+                            </div>
+                        <?php elseif ($kelas_selected && $jadwal_selected) : ?>
+                            <div id="info" class="mt-5">
+                                <div class="text-center p-4 text-muted" id="empty-siswa">
+                                    Tidak ada data siswa untuk kelas dan jadwal ini.
+                                </div>
                             </div>
                         <?php endif; ?>
                     </div> </div>
@@ -836,6 +964,18 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
     var liveInterval;
     var lastHtmlSnapshot = ""; 
 
+    // Parse HTML dari server tanpa menjalankan <script> dan tanpa bergantung struktur layout
+    function parseServerHtml(html) {
+        return $('<div>').append($.parseHTML(String(html).trim(), document, false));
+    }
+
+    // Ambil pesan error PHP (jika ada) dari respon server
+    function deteksiErrorPhp(html) {
+        html = String(html).replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '');
+        var m = /(Fatal error|Parse error|Uncaught|A PHP Error was encountered|Call to undefined)[\s\S]{0,300}/i.exec(html);
+        return m ? m[0].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() : '';
+    }
+
     function startLiveMonitoring() {
         if (!idKelas || !idJadwal) return;
         $('#live-indicator').show();
@@ -848,10 +988,14 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                 dataType: "html",
                 cache: false,
                 success: function (htmlData) {
-                    var freshRows = $(htmlData).find('#live-tbody-siswa tr');
+                    var $freshDoc = parseServerHtml(htmlData);
+                    var freshRows = $freshDoc.find('#live-tbody-siswa tr');
                     if (freshRows.length > 0) {
                         let currentSnapshot = freshRows.text();
                         if (lastHtmlSnapshot === currentSnapshot) return;
+
+                        var statHtml = $freshDoc.find('#stat-cards').html();
+                        if (statHtml) { $('#stat-cards').html(statHtml); }
 
                         var isDetailChecked = $("#nilai-detail").is(':checked');
 
@@ -871,6 +1015,19 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                                 }
                             }
                         });
+
+                        // Susun ulang baris sesuai urutan ranking dari server (hanya jika urutan berubah)
+                        var $tb = $('#live-tbody-siswa');
+                        var urutBaru = freshRows.map(function() { return this.id; }).get();
+                        var urutLama = $tb.children('tr').map(function() { return this.id; }).get();
+                        if (urutBaru.join('|') !== urutLama.join('|')) {
+                            var frag = document.createDocumentFragment();
+                            urutBaru.forEach(function(id) {
+                                var el = document.getElementById(id);
+                                if (el) { frag.appendChild(el); }
+                            });
+                            $tb[0].appendChild(frag);
+                        }
 
                         lastHtmlSnapshot = currentSnapshot;
                         
@@ -930,9 +1087,13 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
             dataType: "html",
             cache: false,
             success: function(dataHtml) {
-                var freshContent = $(dataHtml).find('#ajax-content-area').html();
+                var $doc = parseServerHtml(dataHtml);
+                var freshContent = $doc.find('#ajax-content-area').html();
+                var adaTabel = $doc.find('#table-status').length > 0;
+                var errMsg = deteksiErrorPhp(dataHtml);
+                if (errMsg) { console.error('Error dari server:', errMsg); }
                 
-                if(freshContent) {
+                if(freshContent && adaTabel) {
                     $('#ajax-content-area').html(freshContent);
                     isSelected = 1;
                     
@@ -941,16 +1102,22 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                     
                     startLiveMonitoring();
                 } else {
-                    $('#ajax-content-area').html('<div class="text-center p-4 text-muted">Data siswa tidak ditemukan untuk kombinasi kelas ini.</div>');
+                    var pesan = errMsg
+                        ? '<b>Terjadi error di server:</b><br><code></code>'
+                        : ($doc.find('#empty-siswa').length
+                            ? 'Server tidak mengirim data siswa untuk kelas dan jadwal ini.'
+                            : 'Data siswa tidak ditemukan untuk kombinasi kelas ini.');
+                    $('#ajax-content-area').html('<div class="text-center p-4 text-muted" id="pesan-kosong">' + pesan + '</div>');
+                    if (errMsg) { $('#pesan-kosong code').text(errMsg); }
                     $('#import-essai, #mark-all').attr('disabled', true).addClass('btn-disabled');
                     $('#live-indicator').hide();
                 }
                 
                 $('#loading').addClass('d-none'); 
             },
-            error: function() {
+            error: function(xhr) {
                 $('#loading').addClass('d-none');
-                Swal.fire({ title: "Error", text: "Gagal memuat data dari server.", icon: "error" });
+                Swal.fire({ title: "Error", text: "Gagal memuat data dari server (HTTP " + xhr.status + ").", icon: "error" });
             }
         });
     }
@@ -1071,6 +1238,10 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
             }
 
             var printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                Swal.fire({ title: "Pop-up diblokir", text: "Izinkan pop-up untuk situs ini lalu coba lagi.", icon: "warning" });
+                return;
+            }
             var txtMapel = "LIVE MONITORING: " + ($("#jadwal option:selected").text() || "UJIAN CBT");
             var txtKelas = "KELAS: " + $("#kelas option:selected").text();
 
@@ -1101,7 +1272,7 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                 `;
                 
                 tableClone.find('thead').remove();
-                tableClone.prepend(headerSperfect = headerSempurna);
+                tableClone.prepend(headerSempurna);
                 
                 tableClone.find('tbody tr').each(function() {
                     $(this).find('td:last-child').remove();
@@ -1151,6 +1322,14 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                 return tableClone[0].outerHTML;
             }
 
+            var tabelAwalHtml;
+            try {
+                tabelAwalHtml = dapatkanTabelHtml();
+            } catch (e) {
+                console.error(e);
+                tabelAwalHtml = '<h3 style="color:#ff5252">Gagal memuat tabel: ' + e.message + '</h3>';
+            }
+
             printWindow.document.write(`
                 <!DOCTYPE html>
                 <html>
@@ -1187,7 +1366,7 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                     
                     <div class="container-scroll" id="scroller">
                         <div id="table-wrapper">
-                            ${dapatkanTabelHtml()}
+                            ${tabelAwalHtml}
                         </div>
                     </div>
 
@@ -1242,7 +1421,8 @@ $cols_name = ["PG", "PK", "JOD", "IS", "ES"];
                     clearInterval(window.liveProyektorInterval);
                     return;
                 }
-                var freshTableHtml = dapatkanTabelHtml();
+                var freshTableHtml;
+                try { freshTableHtml = dapatkanTabelHtml(); } catch (e) { console.error(e); return; }
                 var targetWrapper = $(printWindow.document).find('#table-wrapper');
                 if (targetWrapper.html() !== freshTableHtml) {
                     targetWrapper.html(freshTableHtml);

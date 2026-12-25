@@ -166,7 +166,10 @@ class Ai_converter
     private $sleeps = 0;
     public $equations = [];         // potongan OMML asli (Equation Word) dari docx sumber
     public $images = [];   // gambar yang ditemukan di docx sumber (dipakai Docx_template)
+    public $tandai_kunci = false;   // true (dipakai mode Cepat): opsi yang seluruh tulisannya tebal / bergaris bawah / di-highlight / merah diberi penanda [[KUNCI]]
     public $gambar_dilewati = 0;   // gambar docx yang formatnya tidak bisa dibaca server (mis. .emf/.wmf)
+    private $kode_field = '/<w:instrText[^>]*>\s*(?:EMBED|LINK|INCLUDEPICTURE|HYPERLINK|PAGE|NUMPAGES)\b[^<]*<\/w:instrText>/si';
+    private $ole = [];             // rId -> berkas objek OLE tertanam (word/embeddings/*), mis. gambar tempelan Paint (PBrush)
 
     public function __construct()
     {
@@ -252,6 +255,37 @@ class Ai_converter
         return null;
     }
 
+    /**
+     * Objek OLE tertanam (mis. gambar yang disalin dari Paint = "EMBED PBrush"): bila gambar pratinjaunya tidak bisa dipakai
+     * (kosong / .emf / .wmf), cari gambar aslinya di dalam berkas word/embeddings/*.bin (PNG atau BMP/DIB). null = gagal.
+     */
+    private function gambar_dari_ole($zip, $target)
+    {
+        $nama = ($target !== '' && $target[0] === '/') ? ltrim($target, '/') : 'word/' . $target;
+        $bin = $zip->getFromName($nama);
+        if (!$bin) return null;
+        $n = strlen($bin);
+        // 1) PNG utuh
+        $p = strpos($bin, "\x89PNG\r\n\x1a\n");
+        if ($p !== false) {
+            $e = strpos($bin, 'IEND', $p);
+            if ($e !== false) return ['png', substr($bin, $p, $e + 8 - $p)];
+        }
+        // 2) BMP / DIB (format yang dipakai Paint)
+        $o = 0;
+        while (($p = strpos($bin, 'BM', $o)) !== false) {
+            $o = $p + 2;
+            if ($p + 54 > $n) break;
+            $h = unpack('Vsize/vr1/vr2/Voff/Vhdr', substr($bin, $p + 2, 16));
+            if ($h['r1'] !== 0 || $h['r2'] !== 0 || !in_array($h['hdr'], [40, 108, 124], true)) continue;
+            if ($h['size'] < 54 || $p + $h['size'] > $n) continue;
+            if (!function_exists('imagecreatefromstring')) break;
+            $src = @imagecreatefromstring(substr($bin, $p, $h['size']));
+            if ($src) { ob_start(); imagepng($src); $out = ob_get_clean(); imagedestroy($src); if ($out) return ['png', $out]; }
+        }
+        return null;
+    }
+
     /** Gambar "garis" (garis pecahan / garis tabel hasil konversi PDF ke Word): sangat tipis, bukan gambar soal. */
     private function gambar_garis($data, $cx, $cy)
     {
@@ -270,6 +304,17 @@ class Ai_converter
         if (preg_match_all('/r:embed="([^"]+)"/', $scan, $m)) $ids = $m[1];
         if (preg_match_all('/<v:imagedata[^>]*r:id="([^"]+)"/', $scan, $m2)) $ids = array_merge($ids, $m2[1]);
         $ids = array_values(array_unique($ids));
+        // gambar di dalam kotak teks (biasanya opsi/keterangan yang melayang di samping) diletakkan SESUDAH gambar biasa
+        // pada paragraf yang sama, supaya urutannya mengikuti gambar utama soal
+        $dalam_kotak = [];
+        if (preg_match_all('/<w:txbxContent>.*?<\/w:txbxContent>/s', $scan, $kb)) {
+            foreach ($kb[0] as $blok) if (preg_match_all('/r:embed="([^"]+)"/', $blok, $ke)) foreach ($ke[1] as $r) $dalam_kotak[$r] = true;
+        }
+        if ($dalam_kotak) {
+            $biasa = []; $kotak = [];
+            foreach ($ids as $r) { if (isset($dalam_kotak[$r])) $kotak[] = $r; else $biasa[] = $r; }
+            $ids = array_merge($biasa, $kotak);
+        }
         // ukuran tampil: ambil wp:extent MILIK drawing yang memuat gambar itu. (Dulu diambil extent pertama di paragraf,
         // sehingga garis/bentuk pecahan di paragraf yang sama membuat gambar soal tampil hanya ±0,2 cm.)
         $tampil = [];
@@ -311,7 +356,71 @@ class Ai_converter
             }
             if ($idx[$rid]) $marker .= ' [[IMG:' . $idx[$rid] . ']]';
         }
+        // objek OLE (gambar tempelan Paint "EMBED PBrush", dsb.): pakai gambar aslinya bila pratinjaunya tidak terbaca
+        if (strpos($scan, '<w:object') !== false && preg_match_all('/<w:object\b.*?<\/w:object>/s', $scan, $ob)) {
+            foreach ($ob[0] as $o) {
+                $pre = preg_match('/<v:imagedata[^>]*r:id="([^"]+)"/', $o, $a) ? $a[1] : '';
+                if ($pre !== '' && !empty($idx[$pre])) continue;   // pratinjau sudah terbaca sebagai gambar
+                if (!preg_match('/<o:OLEObject\b[^>]*r:id="([^"]+)"/', $o, $b) || !isset($this->ole[$b[1]])) continue;
+                $k = 'ole:' . $b[1];
+                if (!isset($idx[$k])) {
+                    $g = $this->gambar_dari_ole($zip, $this->ole[$b[1]]);
+                    if (!$g) { $idx[$k] = 0; $this->log[] = 'Objek tertanam ' . $this->ole[$b[1]] . ' tidak bisa diubah menjadi gambar. Tempel ulang gambarnya di Word dengan Paste Special > Picture (PNG).'; }
+                    else {
+                        $sz = @getimagesizefromstring($g[1]);
+                        $cx = $sz ? $sz[0] * 9525 : 2500000; $cy = $sz ? $sz[1] * 9525 : 2000000;
+                        if (preg_match('/width:([\d.]+)pt;\s*height:([\d.]+)pt/', $o, $w)) { $cx = (int)($w[1] * 12700); $cy = (int)($w[2] * 12700); }
+                        if ($cx > 5400000) { $cy = (int)($cy * 5400000 / $cx); $cx = 5400000; }
+                        $this->images[] = ['ext' => $g[0], 'data' => $g[1], 'cx' => $cx ?: 2500000, 'cy' => $cy ?: 2000000];
+                        $idx[$k] = count($this->images);
+                        if ($pre !== '' && isset($media[$pre]) && $this->gambar_dilewati > 0) $this->gambar_dilewati--;
+                        $this->log[] = 'Objek tertanam ' . $this->ole[$b[1]] . ' dibaca sebagai gambar';
+                    }
+                }
+                if ($idx[$k]) $marker .= ' [[IMG:' . $idx[$k] . ']]';
+            }
+        }
         return $marker;
+    }
+
+    /**
+     * Gambar sebaris / melayang yang BUKAN di dalam kotak teks: ganti <w:drawing> dengan teks penanda [[IMG:n]] tepat di tempat
+     * gambar itu berada. (Dulu semua penanda dikumpulkan di ujung paragraf, sehingga gambar yang ada di tengah kalimat,
+     * mis. "Luas bangun [gambar] adalah ...", pindah ke belakang kalimat.)
+     */
+    private function tandai_gambar_tempatnya($part, $media, $zip, &$idx)
+    {
+        if (strpos($part, '<w:drawing>') === false) return $part;
+        $seg = preg_split('/(<w:txbxContent>.*?<\/w:txbxContent>)/s', $part, -1, PREG_SPLIT_DELIM_CAPTURE);
+        foreach ($seg as $i => $x) {
+            if ($i % 2 === 1 || strpos($x, '<w:drawing>') === false) continue;
+            $seg[$i] = preg_replace_callback('/<w:drawing>(?:(?!<w:drawing>).)*?<\/w:drawing>/s', function ($m) use ($media, $zip, &$idx) {
+                if (strpos($m[0], 'r:embed="') === false || strpos($m[0], 'txbx') !== false) return $m[0];   // bentuk berisi kotak teks: biarkan jalur lama
+                $mk = trim($this->tandai_gambar($m[0], $media, $zip, $idx));
+                return $mk === '' ? '' : '<w:t xml:space="preserve">' . $mk . '</w:t>';
+            }, $x);
+        }
+        return implode('', $seg);
+    }
+
+    /** Semua tulisan di paragraf (selain label a./b.) tebal / bergaris bawah / di-highlight / merah? Dipakai untuk mengenali opsi kunci. */
+    private function paragraf_menonjol($part)
+    {
+        if (!preg_match_all('/<w:r(?:\s[^>]*)?>(.*?)<\/w:r>/s', $part, $rs)) return false;
+        $hitung = 0;
+        foreach ($rs[1] as $r) {
+            if (!preg_match_all('/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/', $r, $ts)) continue;
+            $teks = html_entity_decode(implode('', $ts[1]), ENT_QUOTES | ENT_XML1, 'UTF-8');
+            if (trim($teks) === '' || preg_match('/^\s*\(?[A-Ja-j]\s*[\.\)]?\s*$/u', $teks)) continue;
+            $rpr = preg_match('/<w:rPr>.*?<\/w:rPr>/s', $r, $m) ? $m[0] : '';
+            $ok = preg_match('/<w:b(?:\s+w:val="(?:1|true|on)")?\s*\/>/', $rpr)
+               || preg_match('/<w:u\s[^>]*w:val="(?!none)[^"]*"/', $rpr)
+               || preg_match('/<w:highlight\s+w:val="(?!none)[^"]*"/', $rpr)
+               || preg_match('/<w:color\s+w:val="(?:FF0000|C00000|E[0-9A-F]0000|FF[0-3][0-9A-F]{3})"/i', $rpr);
+            if (!$ok) return false;
+            $hitung++;
+        }
+        return $hitung > 0;
     }
 
     /**
@@ -329,11 +438,12 @@ class Ai_converter
         if (!$xml) { $zip->close(); return ''; }
 
         // rId -> lokasi gambar
-        $media = [];
+        $media = []; $this->ole = [];
         if ($rels && preg_match_all('/<Relationship\b[^>]*>/', $rels, $m)) {
             foreach ($m[0] as $tag) {
                 if (preg_match('/\bId="([^"]+)"/', $tag, $a) && preg_match('/\bTarget="([^"]+)"/', $tag, $b)
                     && strpos($b[1], 'media/') !== false) $media[$a[1]] = $b[1];
+                elseif (isset($a[1], $b[1]) && strpos($b[1], 'embeddings/') !== false) $this->ole[$a[1]] = $b[1];
             }
         }
         $this->images = []; $this->gambar_dilewati = 0; $idx = [];
@@ -357,6 +467,7 @@ class Ai_converter
                     if (strpos($tc, '<w:tc>') === false) continue;
                     $gbr = $this->tandai_gambar($tc, $media, $zip, $idx);
                     $tc  = preg_replace($buang_gambar, '', $tc);
+                    $tc  = preg_replace($this->kode_field, '', $tc);
                     $cells[] = trim(preg_replace('/\s+/', ' ', strip_tags(str_replace('</w:p>', ' ', $tc))) . $gbr);
                 }
                 $rows[] = implode(' | ', $cells);
@@ -369,19 +480,32 @@ class Ai_converter
         $xml = $out . substr($xml, $pos);
 
         // 2. per paragraf
+        // kotak teks (txbxContent) memuat paragraf bersarang: lindungi </w:p> di dalamnya supaya paragraf luar
+        // tidak terpotong di tengah gambar (sisa potongan itu dulu muncul sebagai teks liar seperti "00" di soal)
+        $xml = preg_replace_callback('/<w:txbxContent>.*?<\/w:txbxContent>/s', function ($m) { return str_replace('</w:p>', '</w:p_tb>', $m[0]); }, $xml);
         $lines = [];
         foreach (explode('</w:p>', $xml) as $part) {
-            $marker = $this->tandai_gambar($part, $media, $zip, $idx);
+            // paragraf pertama ikut membawa prolog XML (baris baru sesudah deklarasi xml) sehingga baris pertama soal dulu terbaca "- " + baris kosong
+            // dan soal nomor 1 hilang; buang semua yang ada sebelum <w:body>, juga baris baru antar-tag
+            $part = preg_replace('/^.*?<w:body>/s', '', $part, 1);
+            $part = preg_replace('/>[\r\n]+\s*</', '><', $part);
+            $part = $this->tandai_gambar_tempatnya($part, $media, $zip, $idx);   // gambar biasa: penanda di posisi aslinya
+            $marker = $this->tandai_gambar($part, $media, $zip, $idx);   // sisanya (kotak teks, VML, objek OLE) di ujung paragraf
+            $part = preg_replace('/<w:txbxContent>.*?<\/w:txbxContent>/s', '', $part);   // isi kotak teks dibuang bersama gambarnya
+            $menonjol = $this->tandai_kunci && $this->paragraf_menonjol($part);
             $t = preg_replace($buang_gambar, '', $part);   // buang isi gambar (angka posisi dsb)
+            $t = preg_replace($this->kode_field, '', $t);   // buang kode field seperti " EMBED PBrush " agar tidak jadi teks soal
             $t = str_replace(['<w:tab/>', '<w:br/>', '<w:br w:type="textWrapping"/>'], ["\t", "\n", "\n"], $t);
             $t = html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_XML1, 'UTF-8');
-            $isList = strpos($part, '<w:numPr>') !== false && trim($t) !== '';
+            $teks_saja = trim(preg_replace('/\[\[IMG:\d+\]\]/', '', $t));   // teks tanpa penanda gambar
+            $isList = strpos($part, '<w:numPr>') !== false && $teks_saja !== '';
             // paragraf yang isinya hanya beberapa gambar yang dipisah baris baru/tab (opsi gambar berurutan di satu sel):
             // pisahkan menjadi satu baris per gambar supaya tidak menumpuk di satu opsi
-            $jmlMarker = substr_count($marker, '[[IMG:');
-            if ($jmlMarker > 1 && trim($t) === '' && preg_match('/<w:br\/>|<w:br w:type="textWrapping"\/>|<w:tab\/>/', $part)) {
+            $semua_mk = $t . $marker;
+            $jmlMarker = substr_count($semua_mk, '[[IMG:');
+            if ($jmlMarker > 1 && $teks_saja === '' && preg_match('/<w:br\/>|<w:br w:type="textWrapping"\/>|<w:tab\/>/', $part)) {
                 $pertama = true;
-                foreach (preg_split('/\s+(?=\[\[IMG:)/', trim($marker)) as $mk) {
+                foreach (preg_split('/\s+(?=\[\[IMG:)/', trim($semua_mk)) as $mk) {
                     if ($mk === '') continue;
                     $lines[] = ($pertama && $isList ? '- ' : '') . $mk;
                     $pertama = false;
@@ -389,6 +513,10 @@ class Ai_converter
                 continue;
             }
             $line = ($isList ? '- ' : '') . rtrim($t) . $marker;
+            // opsi bercetak tebal / bergaris bawah / di-highlight / merah = kunci (hanya untuk baris yang berupa satu opsi)
+            if ($menonjol && $teks_saja !== ''
+                && ($isList || preg_match('/^\s*(?:[-–•▪●]\s+)?\(?[A-Ja-j]\s*[\.\)]\s*\S/u', $teks_saja))
+                && preg_match_all('/(?<![\p{L}\p{N}])\(?[A-Ja-j]\s*[\.\)]\s/u', $teks_saja . ' ') <= 1) $line .= ' [[KUNCI]]';
             if (trim($line) !== '') $lines[] = $line;
         }
         $zip->close();
@@ -410,13 +538,20 @@ class Ai_converter
             return trim(preg_replace('/^[aAbB][\.\)]\s+/u', '', $x));
         };
         $tok = '[0-9A-Za-z]{1,3}';
+        // bagian kolom yang sah tidak boleh memuat baris baru atau label opsi lain ("... <tab> b. ..."): bila ada,
+        // barisnya sudah berisi beberapa opsi sekaligus (a. b. c. d. sebaris) dan tidak boleh dirakit ulang
+        $bersih = function () {
+            foreach (func_get_args() as $s) if (strpos($s, "\n") !== false || preg_match('/\t\s*[a-dA-D][\.\)]\s/u', $s)) return false;
+            return true;
+        };
         for ($i = 0; $i < $jml; $i++) {
             // pola pecahan: baris c. + penyebut + baris d. + penyebut
             if ($i + 3 < $jml
                 && preg_match('/^(.*?)\t+\s*[cC][\.\)]\s*(' . $tok . ')\s*$/su', $lines[$i], $m1)
                 && preg_match('/^\s*(' . $tok . ')\s*$/u', $lines[$i + 1], $d1)
                 && preg_match('/^(.*?)\t+\s*[dD][\.\)]\s*(' . $tok . ')\s*$/su', $lines[$i + 2], $m3)
-                && preg_match('/^\s*(' . $tok . ')\s*$/u', $lines[$i + 3], $d2)) {
+                && preg_match('/^\s*(' . $tok . ')\s*$/u', $lines[$i + 3], $d2)
+                && $bersih($m1[1], $m3[1])) {
                 $baru[] = 'a. ' . $kiri($m1[1]);
                 $baru[] = 'b. ' . $kiri($m3[1]);
                 $baru[] = 'c. $\\frac{' . $m1[2] . '}{' . $d1[1] . '}$';
@@ -426,7 +561,8 @@ class Ai_converter
             }
             if ($i + 1 < $jml
                 && preg_match('/^(.*?)\t+\s*[cC][\.\)]\s*(.*)$/su', $lines[$i], $m1)
-                && preg_match('/^(.*?)\t+\s*[dD][\.\)]\s*(.*)$/su', $lines[$i + 1], $m2)) {
+                && preg_match('/^(.*?)\t+\s*[dD][\.\)]\s*(.*)$/su', $lines[$i + 1], $m2)
+                && $bersih($m1[1], $m1[2], $m2[1], $m2[2])) {
                 $baru[] = 'a. ' . $kiri($m1[1]);
                 $baru[] = 'b. ' . $kiri($m2[1]);
                 $baru[] = 'c. ' . trim($m1[2]);

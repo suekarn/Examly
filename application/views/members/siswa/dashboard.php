@@ -146,6 +146,22 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
                 }
             }
 
+            // ===== PENGATURAN =====
+            $sembunyikan_selesai = true;   // true = ujian yang sudah selesai dikerjakan siswa tidak tampil lagi
+            $debug_dashboard     = false;  // true = tampilkan kotak info diagnosa & matikan keluar otomatis (untuk cek masalah)
+
+            // Jadwal yang SUDAH selesai dikerjakan siswa ini (kolom selesai terisi)
+            $selesai_ids = [];
+            if (!empty($siswa->id_siswa) && $CI->db->table_exists('cbt_durasi_siswa')) {
+                $q_sel = $CI->db->select('id_jadwal')->where('id_siswa', $siswa->id_siswa)->where('selesai IS NOT NULL', null, false)->get('cbt_durasi_siswa')->result();
+                foreach ($q_sel as $qs) { $selesai_ids[] = (string)$qs->id_jadwal; }
+            }
+            // Jadwal yang dipilih siswa saat login (disimpan Auth.php).
+            // Selama belum selesai, hanya jadwal ini yang tampil. Setelah selesai, filter dilepas
+            // sehingga ujian lain langsung muncul tanpa harus login ulang.
+            $id_pilihan = (string)$CI->session->userdata('id_jadwal_aktif');
+            $filter_id  = ($id_pilihan !== '' && !in_array($id_pilihan, $selesai_ids, true)) ? $id_pilihan : null;
+
             $CI->db->select('a.*, b.kode_jenis, b.nama_jenis, c.bank_kode, c.bank_kelas, c.soal_agama, d.nama_mapel');
             $CI->db->from('cbt_jadwal a');
             $CI->db->join('cbt_jenis b', 'b.id_jenis = a.id_jenis', 'left');
@@ -154,7 +170,7 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
             $CI->db->where('a.id_tp', $tp_active->id_tp);
             $CI->db->where('a.id_smt', $smt_active->id_smt);
             $CI->db->where('c.status', '1');
-            $CI->db->where('c.status_soal', '1');
+            // Syarat c.status_soal = '1' dinonaktifkan agar jadwal baru langsung muncul otomatis
             if (!empty($durasi_berjalan)) {
                 $CI->db->group_start();
                 $CI->db->where('a.status', '1'); // jadwal AKTIF (sama dengan yang dipakai login.php)
@@ -168,6 +184,7 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
             $CI->db->order_by('a.jam_ke', 'ASC');
             $rows_ujian = $CI->db->get()->result();
 
+            $kandidat = [];
             $agama_siswa = isset($siswa->agama) ? $siswa->agama : null;
             foreach ($rows_ujian as $r) {
                 $kb = @unserialize($r->bank_kelas ?? '');
@@ -179,6 +196,15 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
                 }
                 if (!in_array((string)$siswa->id_kelas, $ids_kelas, true)) continue;
                 if ($agama_siswa !== null && !in_array($r->soal_agama, ['-', '0', '', null], true) && $r->soal_agama != $agama_siswa) continue;
+
+                // Peserta khusus (remidial): sembunyikan jadwal jika siswa ini tidak ada di daftar peserta
+                if ($CI->db->table_exists('cbt_jadwal_peserta')) {
+                    $jml_peserta = $CI->db->where('id_jadwal', $r->id_jadwal)->count_all_results('cbt_jadwal_peserta');
+                    if ($jml_peserta > 0) {
+                        $ada_peserta = $CI->db->where('id_jadwal', $r->id_jadwal)->where('id_siswa', $siswa->id_siswa)->count_all_results('cbt_jadwal_peserta');
+                        if ($ada_peserta == 0) continue;
+                    }
+                }
 
                 // Siswa yang dijeda, atau masih punya sisa waktu pribadi, boleh melanjutkan walau jam jadwal sudah lewat
                 $r->_lanjut = false; $r->_dijeda = false; $r->_sisa_pribadi = 0;
@@ -193,7 +219,22 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
                     $r->_sisa_pribadi = max(0, $akhir_pribadi - ($dijeda ? strtotime($dr->jeda) : time()));
                 }
                 if ($r->status !== '1' && !$r->_lanjut) continue;
-                $jadwal_ujian[] = $r;
+                $r->_sudah = in_array((string)$r->id_jadwal, $selesai_ids, true);
+                $kandidat[] = $r;
+            }
+
+            // ===== Terapkan: sembunyikan yang sudah selesai, lalu filter sesuai pilihan login =====
+            $ada_selesai = false;
+            foreach ($kandidat as $kd) {
+                if ($sembunyikan_selesai && $kd->_sudah) { $ada_selesai = true; continue; }
+                $jadwal_ujian[] = $kd;
+            }
+            if ($filter_id !== null) {
+                $terpilih = array_values(array_filter($jadwal_ujian, function ($x) use ($filter_id) {
+                    return (string)$x->id_jadwal === $filter_id;
+                }));
+                // bila jadwal pilihan tidak ditemukan, jangan biarkan dashboard kosong: tampilkan yang lain
+                if (!empty($terpilih)) { $jadwal_ujian = $terpilih; }
             }
 
             // ===== Status berdasarkan JAM =====
@@ -259,6 +300,14 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
             }
             ?>
 
+            <?php if (!empty($debug_dashboard)): ?>
+            <div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;padding:10px;margin-bottom:12px;font-size:13px;">
+                <b>DIAGNOSA</b> (set <code>$debug_dashboard = false</code> bila sudah beres)<br>
+                Kelas siswa: <?= html_escape((string)$siswa->id_kelas) ?> &middot; Pilihan login: <?= $id_pilihan !== '' ? html_escape($id_pilihan) : '(kosong)' ?> &middot; Filter aktif: <?= $filter_id !== null ? html_escape($filter_id) : 'tidak' ?><br>
+                Jadwal selesai (siswa ini): <?= !empty($selesai_ids) ? html_escape(implode(', ', $selesai_ids)) : '(tidak ada)' ?><br>
+                Jadwal aktif lolos query: <?= count($rows_ujian) ?> &middot; Lolos aturan kelas/agama/peserta: <?= count($kandidat) ?> &middot; Tampil: <?= count($jadwal_ujian) ?>
+            </div>
+            <?php endif; ?>
             <div class="sd-center">
             <!-- ===== UJIAN SEDANG BERLANGSUNG ===== -->
             <?php foreach ($banner_now as $bj):
@@ -326,6 +375,7 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
             $tampil_info      = false; // 📢 Info dari Guru
             $auto_keluar       = true;  // true = siswa otomatis keluar ke halaman login bila tidak ada jadwal aktif
             $auto_keluar_detik = 2;     // jeda sebelum keluar (detik)
+            if (!empty($debug_dashboard)) { $auto_keluar = false; }
             ?>
             <div class="row">
                 <?php if ($tampil_pelajaran): ?>
@@ -423,7 +473,7 @@ a:focus-visible,button:focus-visible { outline:3px solid #ffbf27 !important; out
                             </div>
                         </div>
                     <?php elseif ($tidak_ada_aktif): ?>
-                        <div class="sd-card"><div class="sd-card-body"><div class="sd-empty">😊 Belum ada ujian atau ulangan.<?= $auto_keluar ? '<br><small>Kamu akan keluar otomatis...</small>' : '' ?></div></div></div>
+                        <div class="sd-card"><div class="sd-card-body"><div class="sd-empty"><?= !empty($ada_selesai) ? '🎉 Ujianmu sudah selesai dikerjakan. Terima kasih!' : '😊 Belum ada ujian atau ulangan.' ?><?= $auto_keluar ? '<br><small>Kamu akan keluar otomatis...</small>' : '' ?></div></div></div>
                     <?php endif; ?>
 
                     <?php if ($tampil_info): ?>

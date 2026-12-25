@@ -20,24 +20,16 @@
     <?php $logo_app = $setting->logo_kiri == null ? base_url() . 'assets/img/favicon.png' : base_url() . $setting->logo_kiri; ?>
     <link rel="shortcut icon" href="<?= $logo_app ?>" type="image/x-icon">
 
-    <script src="<?= base_url() ?>/assets/plugins/tailwind/tailwind.js"></script>
-    <script src="<?= base_url() ?>/assets/plugins/pace-progress/pace.min.js"></script>
     <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                    },
-                },
-            },
-        }
+        /* HEMAT CPU: Pace tidak memantau lag event dan tidak restart tiap ada permintaan AJAX baru */
+        window.paceOptions = { eventLag: false, restartOnPushState: false, restartOnRequestAfter: false };
     </script>
+    <script src="<?= base_url() ?>/assets/plugins/pace-progress/pace.min.js"></script>
+    <!-- tailwind.js dan tailwind.config dihapus (memperlambat muat halaman; tampilan tidak bergantung padanya) -->
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/datatables-bs4/css/dataTables.bootstrap4.min.css">
     <link rel="stylesheet"
           href="<?= base_url() ?>/assets/plugins/datatables-responsive/css/responsive.bootstrap4.min.css">
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/fontawesome-free/css/all.min.css">
-    <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/fontawesome-free/css/fontawesome.min.css">
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/fontawesome-free/css/v4-shims.min.css">
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/Ionicons/css/ionicons.min.css">
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/icheck-bootstrap/icheck-bootstrap.min.css">
@@ -50,9 +42,6 @@
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/jquery-datetimepicker/jquery.datetimepicker.min.css">
     <link rel="stylesheet"
           href="<?= base_url() ?>/assets/plugins/tempusdominus-bootstrap-4/css/tempusdominus-bootstrap-4.min.css">
-    <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/icheck-bootstrap/icheck-bootstrap.min.css">
-    <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/select2/css/select2.min.css">
-    <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/select2-bootstrap4-theme/select2-bootstrap4.min.css">
     <link rel="stylesheet" href="<?= base_url() ?>/assets/app/css/jquery.toast.min.css">
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/toastr/toastr.min.css">
     <link rel="stylesheet" href="<?= base_url() ?>/assets/plugins/sweetalert2-theme-bootstrap-4/bootstrap-4.min.css">
@@ -121,6 +110,14 @@
             margin-bottom: .5rem;
             margin-top: .5rem;
         }
+    /* HEMAT CPU: matikan SEMUA animasi, transisi, dan efek blur di seluruh aplikasi */
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        scroll-behavior: auto !important;
+    }
     </style>
 </head>
 <script>
@@ -145,8 +142,16 @@
         s = checkTime(s);
 
         // Update Jam Digital Real-time
-        if ($('#live-clock').length) {
-            $('#live-clock').text(h + ':' + m + ':' + s);
+        // Memakai nodeValue (bukan .text()) supaya tidak membuat/menghapus elemen tiap detik;
+        // perubahan elemen tiap detik memicu pengamat DOM milik Tailwind CDN dan menghabiskan CPU.
+        var elJam = document.getElementById('live-clock');
+        if (elJam) {
+            var teksJam = h + ':' + m + ':' + s;
+            if (elJam.firstChild && elJam.firstChild.nodeType === 3 && elJam.childNodes.length === 1) {
+                elJam.firstChild.nodeValue = teksJam;
+            } else {
+                elJam.textContent = teksJam;
+            }
         }
         
         // Update Tanggal Indonesia otomatis satu kali saat load

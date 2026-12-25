@@ -28,7 +28,7 @@ jobs:
             -x ".git/*" ".github/*" "version.json" "update-*.zip" \
                "application/config/database.php" "application/config/config.php" \
                "application/config/version.php" "application/updater_data/*" \
-               "application/cache/*" "application/logs/*"
+               "application/cache/*" "application/logs/*" "key/*" "application/config/keep_key"
           echo "sha=$(sha256sum update-$VER.zip | cut -d' ' -f1)" >> $GITHUB_OUTPUT
 
       - name: Buat Release

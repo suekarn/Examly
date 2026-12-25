@@ -1,8 +1,8 @@
 {
-  "version": "1.2.62",
+  "version": "1.2.63",
   "released": "2026-12-25",
-  "url": "https://github.com/suekarn/Examly/releases/download/v1.2.62/update-1.2.62.zip",
-  "sha256": "5551d428229c11b5b2394c174ea6e8a9243ee734482a0dd49df2ed9c7753610b",
+  "url": "https://github.com/suekarn/Examly/releases/download/v1.2.63/update-1.2.63.zip",
+  "sha256": "cbd23bed061f0c00e2f92f3e31f2ded39f67e85b54aa696cc140c7d572c4a953",
   "notes": "Add files via upload",
   "apk_url": "https://github.com/suekarn/Examly/releases/download/v1.2.0/examly.apk"
 }

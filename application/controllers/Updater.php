@@ -100,66 +100,10 @@ class Updater extends CI_Controller {
         $this->json(array('ok' => TRUE, 'progress' => $this->app_updater->progress_state()));
     }
 
-    // GET /updater/notice -> JavaScript banner "Pembaruan tersedia". Dipasang di template admin.
+    // GET /updater/notice -> banner "Pembaruan tersedia" DIMATIKAN.
     public function notice() {
-        // HEMAT CPU: tanpa ini browser meminta skrip ini (satu permintaan PHP penuh) di SETIAP halaman.
         if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) { session_write_close(); }
-        $this->output->set_header('Cache-Control: private, max-age=3600');
-        $this->output->set_header('Pragma: cache');
-        $this->output->set_header('Expires: ' . gmdate('D, d M Y H:i:s', time() + 3600) . ' GMT');
-        $js = <<<'JS'
-(function () {
-  var STATUS = __STATUS__, PAGE = __PAGE__;
-  function dismissed() { try { return localStorage.getItem('upd_dismiss') || ''; } catch (e) { return ''; } }
-  function dismiss(v) { try { localStorage.setItem('upd_dismiss', v); } catch (e) {} }
-  function el(tag, css, text) {
-    var n = document.createElement(tag);
-    if (css) n.style.cssText = css;
-    if (text) n.textContent = text;
-    return n;
-  }
-  function show(j) {
-    var box = el('div', 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:340px;padding:14px 16px;' +
-      'background:#1f2937;color:#fff;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3);' +
-      'font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif');
-    box.appendChild(el('div', 'font-weight:600;margin-bottom:4px', 'Pembaruan tersedia: versi ' + j.latest));
-    box.appendChild(el('div', 'opacity:.8;font-size:13px;margin-bottom:10px',
-      'Terpasang: ' + j.current + (j.changelog ? ' \u2022 ' + String(j.changelog).slice(0, 110) : '')));
-    var row = el('div', 'display:flex;gap:8px');
-    var go = el('a', 'padding:7px 12px;background:#3b82f6;color:#fff;border-radius:7px;text-decoration:none;font-size:13px', 'Lihat & update');
-    go.href = PAGE;
-    var later = el('button', 'padding:7px 12px;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:7px;cursor:pointer;font-size:13px', 'Nanti');
-    later.onclick = function () { dismiss(j.latest); box.parentNode.removeChild(box); };
-    row.appendChild(go); row.appendChild(later); box.appendChild(row);
-    document.body.appendChild(box);
-  }
-  // Hasil pengecekan disimpan di browser 1 jam: tidak perlu menanyakan server di setiap halaman.
-  var TTL = 3600 * 1000;
-  function saved() {
-    try { var c = JSON.parse(localStorage.getItem('upd_status') || 'null'); if (c && c.t && (Date.now() - c.t) < TTL) return c; } catch (e) {}
-    return null;
-  }
-  function save(j) { try { localStorage.setItem('upd_status', JSON.stringify({ t: Date.now(), j: j })); } catch (e) {} }
-  function tampil(j) { if (j && j.ok && j.available && dismissed() !== j.latest) show(j); }
-  function run() {
-    // Di halaman updater sendiri: buang simpanan supaya sesudah update banner tidak muncul lagi dengan data lama.
-    if (location.pathname.indexOf('/updater') !== -1) { try { localStorage.removeItem('upd_status'); } catch (e) {} return; }
-    var c = saved();
-    if (c) { tampil(c.j); return; }
-    fetch(STATUS, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-      .then(function (r) { return r.json(); })
-      .then(function (j) { save(j); tampil(j); })
-      .catch(function () { save({ ok: false }); });
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
-})();
-JS;
-        $js = str_replace(
-            array('__STATUS__', '__PAGE__'),
-            array(json_encode(site_url('updater/status')), json_encode(site_url('updater'))),
-            $js
-        );
-        $this->output->set_content_type('application/javascript')->set_output($js);
+        $this->output->set_content_type('application/javascript')->set_output('/* notif pembaruan dimatikan */');
     }
 
     // POST /updater/run
